@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log, Wake-on-LAN to the LAN and WLAN addresses.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Constants for Loewe TV integration."""
 
@@ -12,6 +12,8 @@ CONF_RESOURCE_PATH = "resource_path"
 CONF_CLIENT_ID = "client_id"
 CONF_FCID = "fcid"
 CONF_TV_MAC = "tv_mac"
+# The TV's network MAC addresses for Wake-on-LAN, the interface in use first
+CONF_TV_WAKE_MACS = "tv_wake_macs"
 CONF_CLIENT_MAC = "client_mac"
 
 # Options

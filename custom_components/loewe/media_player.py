@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Media Player platform for Loewe TV."""
 
@@ -796,7 +796,11 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
             self._set_optimistic(ha_state=MediaPlayerState.OFF)
 
     async def async_turn_on(self) -> None:
-        """Wake the TV (Wake-on-LAN + discrete power-on key); the next poll confirms it."""
+        """Wake the TV: Wake-on-LAN, then the discrete power-on key once the TV answers.
+
+        Returns at once; over WLAN the TV takes about a minute. The state stays
+        what the TV reports until then.
+        """
         await self.coordinator.async_power_on()
 
     # With an amplifier (HDMI-CEC) playing the sound, SetVolume and SetMute only

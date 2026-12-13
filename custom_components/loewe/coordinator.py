@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -16,6 +16,7 @@ from .const import (
     CHANNEL_PAGE_SIZE,
     MAX_CHANNELS,
     CONF_TV_MAC,
+    CONF_TV_WAKE_MACS,
     CONF_CLIENT_MAC,
     CONF_CLIENT_ID,
     CONF_FCID,
@@ -49,12 +50,22 @@ import time
 _LOGGER = logging.getLogger(__name__)
 
 # Waking from standby, the TV drops off the network for ~30 s while it boots
-# (picture already on). Within POWER_ON_GRACE of a power-on, a lost connection
-# means it is booting and it is reported on; a TV that was just on keeps its
-# state through a drop of up to RECONNECT_GRACE. Switched off normally, it
-# stays reachable and reports standby, so "off" is still immediate.
+# (picture already on). Within POWER_ON_GRACE of the power-on key, a lost
+# connection means it is booting and it is reported on; a TV that was just on
+# keeps its state through a drop of up to RECONNECT_GRACE. Switched off
+# normally, it stays reachable and reports standby, so "off" is still immediate.
 RECONNECT_GRACE = 45
 POWER_ON_GRACE = 60
+
+# In deep standby the TV answers nothing; a magic packet brings its Remote API
+# back (on WLAN after about a minute), still in standby. The power-on key is
+# sent once GetCurrentStatus answers: checked every WAKE_CHECK_INTERVAL, each
+# check waiting at most WAKE_CHECK_TIMEOUT, for up to WAKE_TIMEOUT seconds.
+WAKE_CHECK_INTERVAL = 3
+WAKE_CHECK_TIMEOUT = 3
+WAKE_TIMEOUT = 90
+# After the key, refresh this often until the TV reports on (ten times)
+FOLLOW_UP_INTERVAL = 3
 
 # Loaded while the TV is still starting up, AV inputs come back with
 # placeholder names (e.g. "#3055 1" for an input named "Apple TV"). Such a
@@ -151,6 +162,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._channel_changed_at = 0.0
         self._last_on_at = 0.0
         self._power_on_at = 0.0
+        self._wake_task: Optional[asyncio.Task] = None
         self.artwork: Optional[str] = None
         # Recording timers (None until read; kept while the TV is unreachable)
         self.timers: Optional[list[dict[str, Any]]] = None
@@ -170,6 +182,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client_id: Optional[str] = data.get(CONF_CLIENT_ID)
         self.fcid: Optional[str] = data.get(CONF_FCID)
         self.tv_mac: Optional[str] = data.get(CONF_TV_MAC)
+        # Wake-on-LAN targets: every network interface, the one in use first
+        self.wake_macs: list[str] = list(data.get(CONF_TV_WAKE_MACS) or [])
         self.client_mac: Optional[str] = data.get(CONF_CLIENT_MAC)
 
     # ---------------------- Polling ----------------------
@@ -293,6 +307,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if tvmac := parsers.device_mac(device):
             self.tv_mac = tvmac
+        if (macs := parsers.wake_macs(device)) and macs != self.wake_macs:
+            self.wake_macs = macs
+            self._persist_wake_macs()
 
         data = {
             "status": status,
@@ -356,6 +373,13 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _LOGGER.debug("Session repair %s", "successful" if ok else f"failed: {redact.result(result)}")
         return ok
 
+    def _persist_wake_macs(self) -> None:
+        """Store the Wake-on-LAN addresses, needed while the TV does not answer."""
+        if self._entry and self._entry.data.get(CONF_TV_WAKE_MACS) != self.wake_macs:
+            self.hass.config_entries.async_update_entry(
+                self._entry, data={**self._entry.data, CONF_TV_WAKE_MACS: self.wake_macs}
+            )
+
     def _persist_session(self) -> None:
         """Store a renewed ClientId/fcid so it survives a restart."""
         if not self._entry:
@@ -370,8 +394,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data={**self._entry.data, CONF_CLIENT_ID: self.client_id, CONF_FCID: self.fcid},
         )
 
-    async def _send(self, action: str, extra_xml: str) -> Optional[str]:
-        """Send one SOAP action using the current session IDs."""
+    async def _send(
+        self, action: str, extra_xml: str, timeout: Optional[float] = None
+    ) -> Optional[str]:
+        """Send one SOAP action using the current session IDs (`timeout`: the client's default)."""
         _LOGGER.debug(
             "SOAP request(%s): using ClientId=%s, FCID=%s",
             action, redact.ident(self.client_id), redact.ident(self.fcid)
@@ -382,9 +408,13 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             client_id=self.client_id,
             extra_xml=extra_xml,
         )
-        return await self.soap.request(action, body)
+        if timeout is None:
+            return await self.soap.request(action, body)
+        return await self.soap.request(action, body, timeout=timeout)
 
-    async def _safe_request(self, action: str, *, extra_xml: str = "") -> Optional[str]:
+    async def _safe_request(
+        self, action: str, *, extra_xml: str = "", timeout: Optional[float] = None
+    ) -> Optional[str]:
         """Perform a SOAP call, re-pairing once if a Get* call returns an empty reply.
 
         The TV answers Get* calls made with an expired ClientId with an empty
@@ -392,11 +422,12 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ZapToMedia) legitimately reply with an empty body. Network failures
         (None) are not retried either: the TV is simply off or unreachable.
         """
-        resp = await self._send(action, extra_xml)
+        options = {} if timeout is None else {"timeout": timeout}
+        resp = await self._send(action, extra_xml, **options)
         if action.startswith("Get") and parsers.is_empty_response(resp):
             _LOGGER.debug("SOAP %s returned an empty response; attempting session repair", action)
             if await self._repair_session():
-                resp = await self._send(action, extra_xml)
+                resp = await self._send(action, extra_xml, **options)
         return resp
 
     async def async_get_device_data(self) -> dict[str, Any]:
@@ -519,37 +550,93 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return success
 
     async def async_power_off(self) -> bool:
-        """Put the TV into standby with the discrete power-off key."""
+        """Put the TV into standby with the discrete power-off key.
+
+        A power-on still waiting for the TV to answer is cancelled.
+        """
+        self._cancel_wake()
         return await self.async_inject_rc_key(LOEWE_RC_CODES["power_off"])
+
+    def _cancel_wake(self) -> None:
+        if self._wake_task and not self._wake_task.done():
+            _LOGGER.debug("Cancelling the pending power-on")
+            self._wake_task.cancel()
+        self._wake_task = None
+
+    async def async_shutdown(self) -> None:
+        """Cancel a pending power-on, then shut the coordinator down."""
+        self._cancel_wake()
+        await super().async_shutdown()
 
     async def _async_follow_up_power_on(self) -> None:
         """Poll every 3 s for up to ~30 s after a power-on until the TV reports on,
         instead of waiting for the next regular poll."""
         for _ in range(10):
-            await asyncio.sleep(3)
+            await asyncio.sleep(FOLLOW_UP_INTERVAL)
             await self.async_refresh()
             device = (self.data or {}).get("device", {})
             if device.get("ha_state") == MediaPlayerState.ON:
                 return
 
+    async def _async_send_wake_packets(self) -> None:
+        """Send a magic packet to each of the TV's network interfaces.
+
+        The TV may be on LAN or WLAN; a packet to an interface that is not
+        connected is simply not received. Entries from earlier versions know only
+        the LAN address until the TV has answered once.
+        """
+        macs = self.wake_macs or ([self.tv_mac] if self.tv_mac else [])
+        if not macs:
+            _LOGGER.debug("No TV MAC address known; skipping Wake-on-LAN")
+            return
+        for mac in macs:
+            try:
+                _LOGGER.debug("Sending Wake-on-LAN to %s", redact.mac(mac))
+                await async_send_wol(self.hass, mac)
+            except OSError as err:
+                _LOGGER.warning("Failed to send Wake-on-LAN packet: %s", err)
+
     async def async_power_on(self) -> bool:
-        """Wake the TV: Wake-on-LAN (if the MAC is known), then the discrete power-on key."""
+        """Wake the TV: Wake-on-LAN, then the discrete power-on key once the TV answers.
+
+        Returns right after the magic packets; the wait and the key run in the
+        background. A turn-on while one is pending only sends the packets again.
+        """
+        await self._async_send_wake_packets()
+        if not self._entry:
+            return False  # only the config flow's coordinator has no entry
+        if self._wake_task and not self._wake_task.done():
+            _LOGGER.debug("Power-on already pending; sent the Wake-on-LAN packets again")
+            return True
+        self._wake_task = self._entry.async_create_background_task(
+            self.hass, self._async_wake_and_power_on(), "loewe_power_on"
+        )
+        return True
+
+    async def _async_wake_and_power_on(self) -> None:
+        """Wait until the TV answers the Remote API, then send the power-on key."""
+        deadline = time.monotonic() + WAKE_TIMEOUT
+        while True:
+            started = time.monotonic()
+            if await self._safe_request("GetCurrentStatus", timeout=WAKE_CHECK_TIMEOUT) is not None:
+                break
+            if time.monotonic() >= deadline:
+                _LOGGER.warning(
+                    "Loewe TV did not answer within %s s after Wake-on-LAN. Switching it on "
+                    "from standby needs 'TV einschalten über LAN' (switch TV on via LAN) "
+                    "enabled in the TV's network settings",
+                    WAKE_TIMEOUT,
+                )
+                return
+            await asyncio.sleep(max(0.0, started + WAKE_CHECK_INTERVAL - time.monotonic()))
+
+        # From here on a TV dropping off the network is starting up (POWER_ON_GRACE)
         self._power_on_at = time.monotonic()
         if self._entry:
             self._entry.async_create_background_task(
                 self.hass, self._async_follow_up_power_on(), "loewe_power_on_follow_up"
             )
-        if self.tv_mac:
-            try:
-                _LOGGER.debug("Sending Wake-on-LAN to %s", redact.mac(self.tv_mac))
-                await async_send_wol(self.hass, self.tv_mac)
-                # Give the network interface a moment to wake up
-                await asyncio.sleep(1.0)
-            except OSError as err:
-                _LOGGER.warning("Failed to send Wake-on-LAN packet: %s", err)
-        else:
-            _LOGGER.debug("No TV MAC address known; skipping Wake-on-LAN")
-        return await self.async_inject_rc_key(LOEWE_RC_CODES["power_on"])
+        await self.async_inject_rc_key(LOEWE_RC_CODES["power_on"])
 
     # ---------------------- Sources / Channels ----------------------
 

@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options menu with settings, image cache switch and cache clearing, amplifier media player, identifiers masked in the log.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options menu with settings, image cache switch and cache clearing, amplifier media player, identifiers masked in the log, Wake-on-LAN addresses stored.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Config flow for Loewe TV integration."""
 
@@ -31,6 +31,7 @@ from .const import (
     CONF_CLIENT_ID,
     CONF_FCID,
     CONF_TV_MAC,
+    CONF_TV_WAKE_MACS,
     CONF_CLIENT_MAC,
     CONF_TMDB_API_KEY,
     CONF_CACHE_DISABLED,
@@ -40,7 +41,7 @@ from .const import (
 from . import redact
 from .coordinator import LoeweTVCoordinator
 from .network import async_get_device_mac
-from .parsers import device_mac
+from .parsers import device_mac, wake_macs
 from .artwork import ProgrammeArtwork
 from .logos import ChannelLogos
 from .tmdb import TmdbArtwork, TmdbAuthError
@@ -129,8 +130,11 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         }
 
         # ----------------------------
-        # Capture the TV's MAC address (used for Wake-on-LAN)
+        # Capture the TV's MAC addresses: the LAN one identifies it, all of
+        # its network interfaces get the Wake-on-LAN packet
         # ----------------------------
+        if macs := wake_macs(device_info):
+            data[CONF_TV_WAKE_MACS] = macs
         if tv_mac := device_mac(device_info):
             data[CONF_TV_MAC] = tv_mac
             _LOGGER.debug("Captured TV MAC during config flow: %s", redact.mac(tv_mac))
