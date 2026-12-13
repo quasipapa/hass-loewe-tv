@@ -1,3 +1,5 @@
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN.
+# Licensed under the Apache License 2.0; see LICENSE.
 """Remote platform for Loewe TV (to send RC keys)."""
 
 from __future__ import annotations
@@ -46,7 +48,7 @@ class LoeweTVRemote(CoordinatorEntity[LoeweTVCoordinator], RemoteEntity):
         return state == MediaPlayerState.ON
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Wake the TV (Wake-on-LAN + power-on key)."""
+        """Wake the TV: Wake-on-LAN, then the power-on key once the TV answers (in the background)."""
         await self.coordinator.async_power_on()
         await self.coordinator.async_request_refresh()
 

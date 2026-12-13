@@ -16,6 +16,7 @@ The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, t
 - **Umlauts** in programme titles and channel names are matched (e.g. "Ungelöst" ↔ "ungeloest").
 - **Image cache**: channel logos and programme pictures are kept on disk and fetched online only when missing; the options menu can clear them or turn the cache off.
 - **Volume through an external amplifier** (HDMI ARC/CEC): volume up/down and mute reach the amplifier through the TV, and the volume slider through the amplifier's own media player.
+- **Switching on over WLAN**: Wake-on-LAN reaches a TV on WLAN too, and the power-on key waits until the TV answers (see [Switching on from standby](#switching-on-from-standby)).
 
 ### How this fork was made
 The changes in this fork were written with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant, and reviewed and tested on a real Loewe TV.
@@ -31,7 +32,7 @@ How this fork is developed (specs with [OpenSpec](https://github.com/Fission-AI/
 ## Features
 
 ### Media Player
-- Power on/off (WOL + RC key)
+- Power on/off (Wake-on-LAN + RC key; see [Switching on from standby](#switching-on-from-standby))
 - Volume control (fine step, absolute volume, mute toggle), on the TV or on an external amplifier (see [External amplifier](#external-amplifier))
 - `sound_output` attribute: the HDMI-CEC amplifier the TV plays through (e.g. `AVR-X4000`), or `tv` for its own speakers; absent while the TV is off
 - Source selection (HDMI, AV, tuner etc)
@@ -194,13 +195,13 @@ response_variable: guide
    Already using the original integration? Remove it in HACS first (your Loewe TV set-up in Home Assistant is kept), then add this fork and download it. Both install the same `loewe` integration, so only one of them can be in HACS.
 4. Restart Home Assistant.
 5. Add the integration via **Settings → Devices & Services → Add Integration → Loewe TV Remote API**.
-6. Enter the IP address of your TV and press **Submit**.  (Your TV set will need to be powered on during this step)
+6. Enter the IP address of your TV and press **Submit**.  (The TV must be switched on, not in standby, during this step; see [Configuration](#configuration).)
 
 ### Manual Installation
 1. Copy `custom_components/loewe` into your Home Assistant `config/custom_components/` folder.
 2. Restart Home Assistant.
 3. Add the integration via **Settings → Devices & Services → Add Integration → Loewe TV Remote API**.
-4. Enter the IP address of your TV and press **Submit**.  (Your TV set will need to be powered on during this step)
+4. Enter the IP address of your TV and press **Submit**.  (The TV must be switched on, not in standby, during this step; see [Configuration](#configuration).)
 
 ---
 
@@ -208,7 +209,14 @@ response_variable: guide
 - Fully UI-based (config flow), just enter the IP address of your TV.
 - Performs `RequestAccess` handshake on first setup.
 - Resource path defaults to `/loewe_tablet_0001`.
-- MAC address is captured for WOL.
+- The TV must be switched on while you add the integration. In standby it does not answer, and the integration reaches it only by its IP address: it pairs with the TV and reads the TV's MAC addresses (LAN and WLAN), which it needs to switch the TV on later by Wake-on-LAN.
+
+### Switching on from standby
+To be switched on from Home Assistant, the TV has to keep its network interfaces on in standby. Enable this on the TV under **Multimedia/Netzwerk → Netzwerkeinstellungen → TV einschalten über LAN** (switch TV on via LAN) → **ein** (on). Without it, the TV cannot be switched on from Home Assistant.
+
+`media_player.turn_on` and `remote.turn_on` then send a Wake-on-LAN packet to each of the TV's network interfaces (LAN and WLAN) and the power-on key as soon as the TV answers. Over WLAN the TV takes up to about a minute to answer; the media player stays `off` until the TV is on. If the TV has not answered after 90 seconds, no key is sent and the log has a warning.
+
+Updating from 1.6.2 or earlier: the integration knows only the TV's LAN address until the TV has been on once with the new version. Switch the TV on once with its remote control; from then on it can also be switched on over WLAN.
 
 ### Programme artwork
 The TV's guide has programme titles but no pictures, so the integration looks each programme title up and shows its artwork on the media player:

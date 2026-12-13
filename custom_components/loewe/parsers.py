@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, MAC addresses for Wake-on-LAN.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Response parsers for Loewe TV SOAP API."""
 
@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 from homeassistant.components.media_player.const import MediaPlayerState
+from homeassistant.helpers.device_registry import format_mac
 
 import logging
 import re
@@ -72,9 +73,26 @@ def is_empty_response(xml: Optional[str]) -> bool:
 
 
 def device_mac(device: dict[str, Any]) -> Optional[str]:
-    """Return the TV's MAC address from parsed GetDeviceData, if present."""
+    """Return the MAC address that identifies the TV, from parsed GetDeviceData.
+
+    The LAN address, whichever interface the TV is connected with, so the
+    config entry's unique ID does not change between LAN and WLAN.
+    """
     mac = device.get("MAC-Address-LAN") or device.get("MAC-Address")
     return mac.strip() if mac else None
+
+
+def wake_macs(device: dict[str, Any]) -> list[str]:
+    """Return the TV's network MAC addresses for Wake-on-LAN, from parsed GetDeviceData.
+
+    `MAC-Address` (the interface in use) first, then the LAN and WLAN
+    addresses; each address once, never the Bluetooth address.
+    """
+    macs: list[str] = []
+    for key in ("MAC-Address", "MAC-Address-LAN", "MAC-Address-WLAN"):
+        if (value := (device.get(key) or "").strip()) and (mac := format_mac(value)) not in macs:
+            macs.append(mac)
+    return macs
 
 
 # ---------------------- Individual Parsers ----------------------
