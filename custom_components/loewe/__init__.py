@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Loewe TV integration for Home Assistant."""
 from __future__ import annotations
@@ -26,6 +26,7 @@ from .const import (
     PLATFORMS,
 )
 from .coordinator import REPEAT_DAYS, LoeweConfigEntry, LoeweTVCoordinator
+from . import redact
 from .network import async_get_device_mac
 
 _LOGGER = logging.getLogger(__name__)
@@ -157,7 +158,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LoeweConfigEntry) -> boo
         if stored_mac:
             _LOGGER.warning(
                 "Home Assistant's MAC changed from %s to %s; the TV may ask to pair again",
-                stored_mac, current_mac,
+                redact.mac(stored_mac), redact.mac(current_mac),
             )
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_CLIENT_MAC: current_mac}
@@ -208,7 +209,7 @@ def _async_update_tv_identity(
     data = entry.data
     if not data.get(CONF_TV_MAC):
         data = {**data, CONF_TV_MAC: coordinator.tv_mac}
-        _LOGGER.debug("Stored TV MAC %s in config entry", coordinator.tv_mac)
+        _LOGGER.debug("Stored TV MAC %s in config entry", redact.mac(coordinator.tv_mac))
 
     unique_id = format_mac(coordinator.tv_mac)
     if entry.unique_id != unique_id and not any(
@@ -216,7 +217,10 @@ def _async_update_tv_identity(
         for other in hass.config_entries.async_entries(DOMAIN)
         if other.entry_id != entry.entry_id
     ):
-        _LOGGER.debug("Updating config entry unique ID from %s to %s", entry.unique_id, unique_id)
+        _LOGGER.debug(
+            "Updating config entry unique ID from %s to %s",
+            redact.mac(entry.unique_id), redact.mac(unique_id),
+        )
         hass.config_entries.async_update_entry(entry, data=data, unique_id=unique_id)
     elif data is not entry.data:
         hass.config_entries.async_update_entry(entry, data=data)

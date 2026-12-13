@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 from xml.sax.saxutils import escape
 from .soap import LoeweSoapClient
-from . import parsers
+from . import parsers, redact
 from .const import (
     DOMAIN,
     SOAP_PREFIX,
@@ -178,9 +178,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Poll TV for current state and cache derived values."""
         _LOGGER.debug(
             "Polling Loewe TV (ClientId=%s, FCID=%s, UUID=%s)",
-            self.client_id,
-            self.fcid,
-            self.client_mac,
+            redact.ident(self.client_id),
+            redact.ident(self.fcid),
+            redact.mac(self.client_mac),
         )
 
         # --- Step 1: status first (determines power/session validity).
@@ -332,10 +332,13 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if result and result.get("State", "").lower() == "accepted":
             self.client_id = result.get("ClientId")
             self.fcid = result.get("fcid")
-            _LOGGER.debug("Session established: ClientId=%s, FCID=%s", self.client_id, self.fcid)
+            _LOGGER.debug(
+                "Session established: ClientId=%s, FCID=%s",
+                redact.ident(self.client_id), redact.ident(self.fcid),
+            )
             self._persist_session()
         else:
-            _LOGGER.warning("RequestAccess failed or rejected: %s", result)
+            _LOGGER.warning("RequestAccess failed or rejected: %s", redact.result(result))
         return result
 
     async def _repair_session(self) -> bool:
@@ -350,7 +353,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result = await self.async_request_access("HomeAssistant")
 
         ok = bool(result and result.get("State", "").lower() == "accepted")
-        _LOGGER.debug("Session repair %s", "successful" if ok else f"failed: {result}")
+        _LOGGER.debug("Session repair %s", "successful" if ok else f"failed: {redact.result(result)}")
         return ok
 
     def _persist_session(self) -> None:
@@ -371,7 +374,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Send one SOAP action using the current session IDs."""
         _LOGGER.debug(
             "SOAP request(%s): using ClientId=%s, FCID=%s",
-            action, self.client_id, self.fcid
+            action, redact.ident(self.client_id), redact.ident(self.fcid)
         )
         body = self.soap.build_body(
             action,
@@ -538,7 +541,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         if self.tv_mac:
             try:
-                _LOGGER.debug("Sending Wake-on-LAN to %s", self.tv_mac)
+                _LOGGER.debug("Sending Wake-on-LAN to %s", redact.mac(self.tv_mac))
                 await async_send_wol(self.hass, self.tv_mac)
                 # Give the network interface a moment to wake up
                 await asyncio.sleep(1.0)

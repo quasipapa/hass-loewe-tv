@@ -1,3 +1,5 @@
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): identifiers masked in the log.
+# Licensed under the Apache License 2.0; see LICENSE.
 """SOAP client for Loewe TV (stateless transport layer)."""
 
 from __future__ import annotations
@@ -6,7 +8,7 @@ from typing import Optional
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from . import parsers
+from . import parsers, redact
 from .const import DEFAULT_RESOURCE_PATH, SOAP_BASE_URL, SOAP_PORT, SOAP_SERVICE, SOAP_PREFIX
 from .network import async_get_device_mac
 
@@ -52,7 +54,8 @@ class LoeweSoapClient:
             )
 
         body = f"<{SOAP_PREFIX}:{action}>{id_block}{extra_xml}</{SOAP_PREFIX}:{action}>"
-        _LOGGER.debug("SOAP build_body(%s):\n%s", action, body)
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("SOAP build_body(%s):\n%s", action, redact.soap(body))
         return body
 
     def _build_envelope(self, inner_xml: str) -> str:
@@ -91,7 +94,8 @@ class LoeweSoapClient:
         }
 
         try:
-            _LOGGER.debug("SOAP %s → %s → envelope:\n%s", soap_action, url, envelope)
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                _LOGGER.debug("SOAP %s → %s → envelope:\n%s", soap_action, url, redact.soap(envelope))
             async with self._lock, self._session.post(
                 url,
                 data=envelope.encode("utf-8"),
@@ -102,12 +106,13 @@ class LoeweSoapClient:
                 await asyncio.sleep(0.1)  # small pacing delay for stability
 
                 if resp.status == 200:
-                    _LOGGER.debug("SOAP %s response:\n%s", soap_action, text)
+                    if _LOGGER.isEnabledFor(logging.DEBUG):
+                        _LOGGER.debug("SOAP %s response:\n%s", soap_action, redact.soap(text))
                     return (
                         text.replace("<m:", "<").replace("</m:", "</")
                             .replace(f"<{SOAP_PREFIX}:", "<").replace(f"</{SOAP_PREFIX}:", "</")
                     )
-                _LOGGER.error("SOAP %s failed (%s): %s", soap_action, resp.status, text)
+                _LOGGER.error("SOAP %s failed (%s): %s", soap_action, resp.status, redact.soap(text))
 
         except (asyncio.TimeoutError, aiohttp.ClientError) as err:
             # Expected whenever the TV is in deep sleep; the coordinator logs reachability changes
@@ -160,7 +165,8 @@ class LoeweSoapClient:
         }
 
         try:
-            _LOGGER.debug("SOAP RequestAccess envelope:\n%s", envelope)
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                _LOGGER.debug("SOAP RequestAccess envelope:\n%s", redact.soap(envelope))
             async with self._lock, self._session.post(
                 url,
                 data=envelope.encode("utf-8"),
@@ -169,14 +175,15 @@ class LoeweSoapClient:
             ) as resp:
                 text = await resp.text()
                 await asyncio.sleep(0.1)
-                _LOGGER.debug("SOAP RequestAccess response:\n%s", text)
+                if _LOGGER.isEnabledFor(logging.DEBUG):
+                    _LOGGER.debug("SOAP RequestAccess response:\n%s", redact.soap(text))
 
                 if resp.status != 200:
-                    _LOGGER.error("RequestAccess failed (%s): %s", resp.status, text)
+                    _LOGGER.error("RequestAccess failed (%s): %s", resp.status, redact.soap(text))
                     return None
 
                 result = parsers.parse_request_access(text)
-                _LOGGER.debug("RequestAccess parsed result: %s", result)
+                _LOGGER.debug("RequestAccess parsed result: %s", redact.result(result))
                 return result
 
         except (asyncio.TimeoutError, aiohttp.ClientError) as err:
