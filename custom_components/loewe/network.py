@@ -1,3 +1,5 @@
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): identifiers masked in the log.
+# Licensed under the Apache License 2.0; see LICENSE.
 """Utility helpers for Loewe TV integration."""
 
 from __future__ import annotations
@@ -9,6 +11,8 @@ import logging
 from typing import Optional
 
 from homeassistant.core import HomeAssistant
+
+from . import redact
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,8 +89,8 @@ def send_wol(mac: str, broadcast: str = "255.255.255.255", port: int = 9) -> Non
     """Send a Wake-on-LAN magic packet."""
     try:
         mac_bytes = _normalize_mac(mac)
-    except ValueError as err:
-        _LOGGER.error("Invalid MAC for WOL: %s", err)
+    except ValueError:
+        _LOGGER.error("Invalid MAC for WOL: %s", redact.mac(mac))
         return
 
     packet = b"\xff" * 6 + mac_bytes * 16

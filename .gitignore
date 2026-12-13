@@ -3,3 +3,7 @@
 /supporting_files/chat/
 __pycache__/
 *.pyc
+
+# Logs and diagnostics from your own Home Assistant: they hold addresses and
+# identifiers of your home. Keep them here; never commit them.
+/logs/

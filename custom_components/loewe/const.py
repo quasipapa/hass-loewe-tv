@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Constants for Loewe TV integration."""
 
@@ -151,7 +151,7 @@ SOAP_BASE_URL = "http://{host}:{port}{path}"
 SOAP_SERVICE = "urn:loewe.de:RemoteTV:Tablet"
 SOAP_PREFIX = "ltv"
 
-# Fields that should never be exposed in plain text (used by diagnostics)
+# Fields that should never be exposed in plain text (diagnostics redact them, logs mask them)
 TO_REDACT: Final[Set[str]] = {
     CONF_CLIENT_ID,
     "ClientId",  # Loewe API variant
@@ -162,7 +162,9 @@ TO_REDACT: Final[Set[str]] = {
     "MAC-Address-LAN",
     "MAC-Address-WLAN",
     "MAC-Address-BT",
+    "DeviceUUID",  # the Home Assistant host's MAC, sent when pairing
     "Location",
+    "OwnVolumeId",  # a version 1 UUID: its last block is the TV's MAC
     "unique_id",  # the TV's MAC
     CONF_TMDB_API_KEY,
 }

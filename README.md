@@ -355,6 +355,8 @@ logger:
     custom_components.loewe: debug
 ```
 
+MAC addresses (the TV's and Home Assistant's) and the pairing identifiers `ClientId` and `fcid` appear masked in the log, e.g. `***ee:ff`, so a debug log can be attached to an issue. The TV's IP address does appear; remove it by hand if you prefer.
+
 ---
 
 ## Notes

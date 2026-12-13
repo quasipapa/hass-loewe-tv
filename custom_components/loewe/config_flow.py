@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options menu with settings, image cache switch and cache clearing, amplifier media player.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options menu with settings, image cache switch and cache clearing, amplifier media player, identifiers masked in the log.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Config flow for Loewe TV integration."""
 
@@ -37,6 +37,7 @@ from .const import (
     CONF_AMPLIFIER_ENTITY,
     DEFAULT_RESOURCE_PATH,
 )
+from . import redact
 from .coordinator import LoeweTVCoordinator
 from .network import async_get_device_mac
 from .parsers import device_mac
@@ -112,7 +113,7 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_show_form(step_id="user", data_schema=DATA_SCHEMA, errors=errors)
 
         if result.get("State", "").lower() != "accepted":
-            _LOGGER.error("RequestAccess never reached accepted state: %s", result)
+            _LOGGER.error("RequestAccess never reached accepted state: %s", redact.result(result))
             errors["base"] = "pairing_not_accepted"
             return self.async_show_form(step_id="user", data_schema=DATA_SCHEMA, errors=errors)
 
@@ -132,7 +133,7 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # ----------------------------
         if tv_mac := device_mac(device_info):
             data[CONF_TV_MAC] = tv_mac
-            _LOGGER.debug("Captured TV MAC during config flow: %s", tv_mac)
+            _LOGGER.debug("Captured TV MAC during config flow: %s", redact.mac(tv_mac))
             # Same TV on a new IP address: update the existing entry instead of adding another
             await self.async_set_unique_id(format_mac(tv_mac))
             self._abort_if_unique_id_configured(updates={CONF_HOST: host})
@@ -145,16 +146,18 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # Capture the HA client's MAC address (sent as DeviceUUID when pairing)
         # ----------------------------
         data[CONF_CLIENT_MAC] = await async_get_device_mac(self.hass)
-        _LOGGER.debug("Captured HA Client MAC during config flow: %s", data[CONF_CLIENT_MAC])
+        _LOGGER.debug(
+            "Captured HA Client MAC during config flow: %s", redact.mac(data[CONF_CLIENT_MAC])
+        )
 
         # ----------------------------
         # Final logging and entry creation
         # ----------------------------
         _LOGGER.debug(
             "Pairing success: ClientId=%s TV_MAC=%s CLIENT_MAC=%s State=%s",
-            data.get(CONF_CLIENT_ID),
-            data.get(CONF_TV_MAC),
-            data.get(CONF_CLIENT_MAC),
+            redact.ident(data.get(CONF_CLIENT_ID)),
+            redact.mac(data.get(CONF_TV_MAC)),
+            redact.mac(data.get(CONF_CLIENT_MAC)),
             result.get("State"),
         )
 

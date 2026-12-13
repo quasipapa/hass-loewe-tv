@@ -34,7 +34,7 @@ Each rule lives in one place and everything else links to it:
 - Run the full suite before calling work done: `pip install -r requirements_test.txt`, then `python -m pytest -q`.
 - CI has no TV. Behaviour that needs one is checked on a real Loewe TV by the maintainer and listed under "Manual checks" in the pull request.
 - Licence notices: a file changed in this fork carries a `# Modified in <year> by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): <what>.` line at the top (extend it when changing the file again); a new file starts with `# Copyright <year> quasipapa` and `# SPDX-License-Identifier: Apache-2.0`.
-- Keep the repository public-safe: no IP addresses, host names, tokens or other details of anyone's home or Home Assistant set-up.
+- Keep the repository public-safe: no IP addresses, host names, tokens or other details of anyone's home or Home Assistant set-up. Logs and diagnostics from a real Home Assistant go into `logs/`, which git ignores.
 
 ## Git and releases
 
