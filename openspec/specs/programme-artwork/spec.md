@@ -39,7 +39,7 @@ The integration SHALL send at most one TVmaze request every 0.5 seconds, well wi
 - **THEN** the TVmaze requests are spaced at least 0.5 seconds apart
 
 ### Requirement: Where programme pictures appear
-The media player picture SHALL be the current programme's picture, else the channel's logo. Programmes in the Guide SHALL show their picture, else the channel's logo. Recordings SHALL show the picture for their title, else the TV's own thumbnail.
+The media player picture SHALL be the current programme's picture, else the channel's logo. Programmes in the Guide SHALL show their picture, else the channel's logo. Recordings SHALL show the picture for their title, else the TV's own thumbnail. Pictures in the media browser SHALL also load when Home Assistant is opened through a reverse proxy that merges consecutive slashes in a path.
 
 #### Scenario: Programme without a picture
 - **WHEN** no source has a picture for the programme on air
@@ -48,6 +48,10 @@ The media player picture SHALL be the current programme's picture, else the chan
 #### Scenario: Programme picture on the TV (manual)
 - **WHEN** the TV shows a series that TVmaze knows
 - **THEN** the media player in Home Assistant shows the series picture
+
+#### Scenario: Recordings behind a reverse proxy that merges slashes
+- **WHEN** the user opens Recordings in the media browser through a reverse proxy that merges consecutive slashes, and one recording has a picture for its title and another only the TV's own thumbnail
+- **THEN** both recordings show their picture, as they do through the local address
 
 ### Requirement: Network errors are not misses
 When a source cannot be reached, the integration SHALL show no picture for now and SHALL ask again the next time the title comes up, instead of remembering that the title has no picture.
