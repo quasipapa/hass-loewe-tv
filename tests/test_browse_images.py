@@ -1,6 +1,6 @@
 # Copyright 2026 quasipapa
 # SPDX-License-Identifier: Apache-2.0
-"""Channel logos in the media browser and programme images in the guide.
+"""Channel logos in the media browser, programme images in the guide and recording thumbnails.
 
 Verifies openspec/specs/channel-logos (tiles, inputs) and
 openspec/specs/programme-artwork (where programme pictures appear).
@@ -9,10 +9,13 @@ openspec/specs/programme-artwork (where programme pictures appear).
 from __future__ import annotations
 
 import io
+import re
 from urllib.parse import unquote
 
 import pytest
 from PIL import Image
+from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -236,3 +239,71 @@ async def test_pictures_are_served_from_the_cache_once_fetched(player, aioclient
 
     assert await everything(fresh) == first
     assert first[1] == (b"tatort", "image/jpeg")
+
+
+TV_THUMBNAIL = "http://192.0.2.1:8080/thumbnails/2.jpg"
+
+
+def _recording(locator: str, title: str, image: str | None = None) -> dict:
+    return {"locator": locator, "title": title, "subtitle": None, "channel": "Das Erste HD",
+            "start": None, "duration": None, "image": image}
+
+
+@pytest.fixture
+async def recordings(player, aioclient_mock):
+    """The Recordings folder: one with programme artwork, one with only the TV's thumbnail, one with neither."""
+    async def archive():
+        return [
+            _recording("drplus://archive/1?id=a//b", "Tatort"),
+            _recording("drplus://archive/2", "Urlaubsvideo", TV_THUMBNAIL),
+            _recording("drplus://archive/3", "Testbild"),
+        ]
+
+    player.coordinator.async_get_recordings = archive
+    aioclient_mock.get(TVMAZE, params={"q": "Tatort"}, json=[
+        {"score": 1, "show": {"name": "Tatort", "image": {"original": "https://img/tatort.jpg"}}},
+    ])
+    aioclient_mock.get(TVMAZE, params={"q": "Urlaubsvideo"}, json=[])
+    aioclient_mock.get(TVMAZE, params={"q": "Testbild"}, json=[])
+    aioclient_mock.get("https://img/tatort.jpg", content=b"tatort", headers={"Content-Type": "image/jpeg"})
+    aioclient_mock.get(TV_THUMBNAIL, content=b"frame", headers={"Content-Type": "image/jpeg"})
+    return await player.async_browse_media(media_content_id="recordings")
+
+
+@pytest.mark.parametrize("merge_slashes", [False, True], ids=["local address", "proxy merging slashes"])
+async def test_recording_thumbnails_load_through_the_image_proxy(
+    hass, hass_client_no_auth, player, recordings, merge_slashes
+):
+    """Some reverse proxies (nginx by default) merge consecutive slashes in a path."""
+    assert await async_setup_component(hass, MEDIA_PLAYER_DOMAIN, {})
+    player._attr_device_info = None  # added without its config entry, so no device
+    await hass.data[MEDIA_PLAYER_DOMAIN].async_add_entities([player])
+    client = await hass_client_no_auth()
+
+    pictures = []
+    for child in recordings.children[:2]:
+        path, query = child.thumbnail.split("?", 1)
+        if merge_slashes:
+            path = re.sub("/{2,}", "/", path)
+        response = await client.get(f"{path}?{query}")
+        pictures.append((response.status, await response.read()))
+
+    assert pictures == [(200, b"tatort"), (200, b"frame")]
+
+
+async def test_recording_thumbnail_paths_have_no_double_slash(recordings):
+    artwork, tv_thumbnail, neither = recordings.children
+
+    assert "//" not in unquote(artwork.thumbnail.split("?")[0])
+    assert "//" not in unquote(tv_thumbnail.thumbnail.split("?")[0])
+    assert neither.thumbnail is None
+
+
+async def test_recordings_are_still_played_by_their_locator(recordings):
+    assert [child.media_content_id for child in recordings.children] == [
+        "drplus://archive/1?id=a//b", "drplus://archive/2", "drplus://archive/3",
+    ]
+
+
+async def test_unknown_recording_has_no_picture(player, recordings):
+    assert await player.async_get_browse_image("episode", "recording/0000000000000000") == (None, None)

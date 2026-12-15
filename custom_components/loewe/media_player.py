@@ -1,9 +1,10 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Media Player platform for Loewe TV."""
 
 from __future__ import annotations
 import asyncio
+import hashlib
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -64,6 +65,9 @@ MEDIA_TYPE_PROGRAMME = "loewe_programme"
 # Channel logos fitted to the browser's tiles go through the image proxy as logo/<channel key>
 LOGO_PREFIX = "logo/"
 MEDIA_TYPE_LOGO = "loewe_logo"
+# Recording thumbnails go through the image proxy as recording/<key>, not by locator: some
+# reverse proxies merge the double slash of "drplus://" in a path
+RECORDING_PREFIX = "recording/"
 
 BASE_FEATURES = (
     MediaPlayerEntityFeature.TURN_ON
@@ -107,6 +111,8 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         self._recording_images: dict[str, str] = {}
         self._recording_titles: dict[str, str] = {}
         self._recording_channels: dict[str, str] = {}
+        # Key in a thumbnail's image proxy URL -> recording locator
+        self._recording_locators: dict[str, str] = {}
         # Recordings whose TV thumbnail exists: the TV makes one on first playback, and keeps it
         self._tv_thumbnails: set[str] = set()
         # The amplifier media player followed for volume, and how to stop following it
@@ -622,6 +628,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         }
         self._recording_titles = {rec["locator"]: rec["title"] for rec in recordings}
         self._recording_channels = {rec["locator"]: rec["channel"] for rec in recordings if rec["channel"]}
+        self._recording_locators = {_recording_key(rec["locator"]): rec["locator"] for rec in recordings}
         for rec in recordings:
             details = [rec["channel"]]
             if rec["start"] is not None:
@@ -637,7 +644,9 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
                 can_play=True,
                 can_expand=False,
                 thumbnail=(
-                    self.get_browse_image_url(MediaType.EPISODE, rec["locator"])
+                    self.get_browse_image_url(
+                        MediaType.EPISODE, f"{RECORDING_PREFIX}{_recording_key(rec['locator'])}"
+                    )
                     if rec["locator"] in self._recording_images
                     else None
                 ),
@@ -684,12 +693,17 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
             return await self.coordinator.async_channel_logo_image(
                 self.coordinator.channel_by_key(parts[0]), tile=True
             )
-        if title := self._recording_titles.get(media_content_id):
+        if not media_content_id.startswith(RECORDING_PREFIX):
+            return None, None
+        locator = self._recording_locators.get(media_content_id[len(RECORDING_PREFIX):])
+        if not locator:
+            return None, None
+        if title := self._recording_titles.get(locator):
             image = await self.coordinator.async_programme_image(title)
             if image[0]:
                 return image
         # The TV's own thumbnail of the recording
-        url = self._recording_images.get(media_content_id)
+        url = self._recording_images.get(locator)
         if not url:
             return None, None
         return await self._async_fetch_image(url)
@@ -894,6 +908,11 @@ def _directory(
         children_media_class=children_class,
         thumbnail=thumbnail,
     )
+
+
+def _recording_key(locator: str) -> str:
+    """Key identifying a recording in a URL path, whatever characters its locator has."""
+    return hashlib.sha256(locator.encode()).hexdigest()[:16]
 
 
 def _local_date(timestamp: int, today: date) -> date:
