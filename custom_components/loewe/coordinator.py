@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -33,7 +33,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo, format_mac
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.components.media_player import (
@@ -333,8 +333,12 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def device_info(self) -> DeviceInfo:
         """Device registry info shared by all of this TV's entities."""
         device = self._device_info or {}
+        # The TV's network MAC addresses: the device page shows them, and DHCP
+        # discovery recognises the TV by them under any host name
+        macs = self.wake_macs or ([self.tv_mac] if self.tv_mac else [])
         return DeviceInfo(
             identifiers={(DOMAIN, self._entry.entry_id)},
+            connections={(CONNECTION_NETWORK_MAC, format_mac(mac)) for mac in macs},
             name=self.device_name or self._entry.title or "Loewe TV",
             manufacturer="Loewe",
             model=device.get("Chassis") or "TV",

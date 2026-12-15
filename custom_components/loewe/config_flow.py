@@ -1,10 +1,11 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options menu with settings, image cache switch and cache clearing, amplifier media player, identifiers masked in the log, Wake-on-LAN addresses stored.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options menu with settings, image cache switch and cache clearing, amplifier media player, identifiers masked in the log, Wake-on-LAN addresses stored, DHCP discovery, setup by host name.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Config flow for Loewe TV integration."""
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 from typing import Any
 
@@ -23,6 +24,11 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+
+try:  # Home Assistant 2025.1 and later
+    from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+except ImportError:  # the minimum version (hacs.json)
+    from homeassistant.components.dhcp import DhcpServiceInfo
 
 from .const import (
     DOMAIN,
@@ -56,6 +62,14 @@ DATA_SCHEMA = vol.Schema(
 )
 
 
+def _is_ip_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Loewe TV Remote API."""
 
@@ -84,6 +98,89 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # Avoid duplicates before pairing; the TV MAC (checked below) is the real unique ID
         self._async_abort_entries_match({CONF_HOST: host})
 
+        data, error = await self._async_pair(host, resource_path)
+        if error:
+            errors["base"] = error
+            return self.async_show_form(step_id="user", data_schema=DATA_SCHEMA, errors=errors)
+        return await self._async_create_tv_entry(data)
+
+    async def async_step_dhcp(self, discovery_info: DhcpServiceInfo) -> FlowResult:
+        """A device with a Loewe host name, or a registered TV, asked for its IP address.
+
+        Offered without contacting the TV: it may be in standby now, and Home
+        Assistant reports it again only when its address or name changes.
+        Pairing checks it once the user confirms.
+        """
+        mac = format_mac(discovery_info.macaddress)
+        _LOGGER.debug(
+            "DHCP discovery: host name %s, IP %s, MAC %s",
+            discovery_info.hostname, discovery_info.ip, redact.mac(mac),
+        )
+
+        if entry := self._entry_of_tv(mac):
+            self._async_follow_address(entry, discovery_info.ip)
+            return self.async_abort(reason="already_configured")
+
+        await self.async_set_unique_id(mac)
+        self._abort_if_unique_id_configured()
+
+        self._discovered_host = discovery_info.ip
+        self._discovered_name = discovery_info.hostname or discovery_info.ip
+        self.context["title_placeholders"] = {"name": self._discovered_name}
+        return await self.async_step_discovery_confirm()
+
+    def _entry_of_tv(self, mac: str) -> config_entries.ConfigEntry | None:
+        """The entry of the TV with this MAC address, LAN or WLAN.
+
+        The unique ID is the LAN MAC; over WLAN, DHCP reports the WLAN MAC,
+        which only the stored Wake-on-LAN addresses know.
+        """
+        for entry in self._async_current_entries(include_ignore=False):
+            macs = {entry.unique_id, entry.data.get(CONF_TV_MAC)}
+            macs.update(entry.data.get(CONF_TV_WAKE_MACS) or [])
+            if mac in {format_mac(m) for m in macs if m}:
+                return entry
+        return None
+
+    @callback
+    def _async_follow_address(self, entry: config_entries.ConfigEntry, ip: str) -> None:
+        """Take the TV's new IP address over, unless the user entered a host name."""
+        host = entry.data.get(CONF_HOST, "")
+        if host == ip or not _is_ip_address(host):
+            return
+        _LOGGER.info("Loewe TV moved from %s to %s; updating its entry", host, ip)
+        title = entry.title
+        if title == f"Loewe TV ({host})":
+            title = f"Loewe TV ({ip})"
+        self.hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_HOST: ip}, title=title
+        )
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    async def async_step_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Ask to switch the discovered TV on, then pair with it."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data, error = await self._async_pair(self._discovered_host, DEFAULT_RESOURCE_PATH)
+            if not error:
+                return await self._async_create_tv_entry(data)
+            errors["base"] = error
+
+        return self.async_show_form(
+            step_id="discovery_confirm",
+            description_placeholders={"name": self._discovered_name},
+            errors=errors,
+        )
+
+    async def _async_pair(
+        self, host: str, resource_path: str
+    ) -> tuple[dict[str, Any], str | None]:
+        """Pair with the TV and read its MAC addresses.
+
+        Returns the config entry data, or an error key for the form.
+        """
         coordinator = LoeweTVCoordinator(self.hass, host=host, resource_path=resource_path)
 
         result: dict[str, Any] | None = None
@@ -105,18 +202,15 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         except Exception as err:
             _LOGGER.error("RequestAccess failed: %s", err)
-            errors["base"] = "cannot_connect"
-            return self.async_show_form(step_id="user", data_schema=DATA_SCHEMA, errors=errors)
+            return {}, "cannot_connect"
 
         if not result:
             _LOGGER.error("RequestAccess returned no result after all attempts")
-            errors["base"] = "cannot_connect"
-            return self.async_show_form(step_id="user", data_schema=DATA_SCHEMA, errors=errors)
+            return {}, "cannot_connect"
 
         if result.get("State", "").lower() != "accepted":
             _LOGGER.error("RequestAccess never reached accepted state: %s", redact.result(result))
-            errors["base"] = "pairing_not_accepted"
-            return self.async_show_form(step_id="user", data_schema=DATA_SCHEMA, errors=errors)
+            return {}, "pairing_not_accepted"
 
         # ----------------------------
         # Build the initial config data
@@ -138,13 +232,6 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if tv_mac := device_mac(device_info):
             data[CONF_TV_MAC] = tv_mac
             _LOGGER.debug("Captured TV MAC during config flow: %s", redact.mac(tv_mac))
-            # Same TV on a new IP address: update the existing entry instead of adding another
-            await self.async_set_unique_id(format_mac(tv_mac))
-            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-        else:
-            _LOGGER.warning("Could not read TV MAC from GetDeviceData; it will be filled in on a later poll")
-            await self.async_set_unique_id(f"{DOMAIN}-{host}")
-            self._abort_if_unique_id_configured()
 
         # ----------------------------
         # Capture the HA client's MAC address (sent as DeviceUUID when pairing)
@@ -154,9 +241,6 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "Captured HA Client MAC during config flow: %s", redact.mac(data[CONF_CLIENT_MAC])
         )
 
-        # ----------------------------
-        # Final logging and entry creation
-        # ----------------------------
         _LOGGER.debug(
             "Pairing success: ClientId=%s TV_MAC=%s CLIENT_MAC=%s State=%s",
             redact.ident(data.get(CONF_CLIENT_ID)),
@@ -164,8 +248,35 @@ class LoeweTVConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             redact.mac(data.get(CONF_CLIENT_MAC)),
             result.get("State"),
         )
+        return data, None
 
+    async def _async_create_tv_entry(self, data: dict[str, Any]) -> FlowResult:
+        """Create the entry of a paired TV, unless it is configured already."""
+        host = data[CONF_HOST]
+        if tv_mac := data.get(CONF_TV_MAC):
+            # Same TV on a new IP address: update the existing entry instead of adding another
+            await self.async_set_unique_id(format_mac(tv_mac), raise_on_progress=False)
+            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+        else:
+            _LOGGER.warning("Could not read TV MAC from GetDeviceData; it will be filled in on a later poll")
+            await self.async_set_unique_id(f"{DOMAIN}-{host}", raise_on_progress=False)
+            self._abort_if_unique_id_configured()
+
+        self._async_abort_offers_of(data)
         return self.async_create_entry(title=f"Loewe TV ({host})", data=data)
+
+    @callback
+    def _async_abort_offers_of(self, data: dict[str, Any]) -> None:
+        """Drop other flows of this TV, e.g. its discovery keyed by the WLAN MAC.
+
+        Home Assistant drops only flows with the entry's own unique ID (the LAN MAC).
+        """
+        macs = {format_mac(mac) for mac in data.get(CONF_TV_WAKE_MACS) or []}
+        if tv_mac := data.get(CONF_TV_MAC):
+            macs.add(format_mac(tv_mac))
+        for flow in self.hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+            if flow["flow_id"] != self.flow_id and flow["context"].get("unique_id") in macs:
+                self.hass.config_entries.flow.async_abort(flow["flow_id"])
 
 
 class LoeweTVOptionsFlow(config_entries.OptionsFlow):
