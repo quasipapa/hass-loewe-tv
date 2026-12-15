@@ -1,21 +1,27 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "Loewe TV",
-        "description": "Enter TV IP and resource path",
+        "description": "Enter the TV's IP address or host name. Switch the TV on: it must be on, not in standby, to pair.",
         "data": {
-          "host": "TV IP address",
+          "host": "IP address or host name",
           "resource_path": "Resource path (e.g. /RemoteTV/RemoteTV or /loewe_tablet_0001)"
         }
+      },
+      "discovery_confirm": {
+        "title": "Loewe TV found",
+        "description": "Home Assistant found the Loewe TV {name} on the network. Switch the TV on (not standby), then press Submit to pair with it."
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to TV",
+      "cannot_connect": "Cannot connect to the TV. Switch it on and try again.",
       "pairing_not_accepted": "TV did not accept the pairing request. Please try again."
     },
     "abort": {
-      "already_configured": "This TV is already configured"
+      "already_configured": "This TV is already configured",
+      "already_in_progress": "This TV is being set up already"
     }
   },
   "options": {

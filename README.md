@@ -17,6 +17,7 @@ The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, t
 - **Image cache**: channel logos and programme pictures are kept on disk and fetched online only when missing; the options menu can clear them or turn the cache off.
 - **Volume through an external amplifier** (HDMI ARC/CEC): volume up/down and mute reach the amplifier through the TV, and the volume slider through the amplifier's own media player.
 - **Switching on over WLAN**: Wake-on-LAN reaches a TV on WLAN too, and the power-on key waits until the TV answers (see [Switching on from standby](#switching-on-from-standby)).
+- **Finding the TV on the network**: Home Assistant discovers the TV by DHCP and follows its new IP address; it can also be added by host name (see [Finding the TV on the network](#finding-the-tv-on-the-network)).
 
 ### How this fork was made
 The changes in this fork were written with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant, and reviewed and tested on a real Loewe TV.
@@ -194,22 +195,32 @@ response_variable: guide
 
    Already using the original integration? Remove it in HACS first (your Loewe TV set-up in Home Assistant is kept), then add this fork and download it. Both install the same `loewe` integration, so only one of them can be in HACS.
 4. Restart Home Assistant.
-5. Add the integration via **Settings → Devices & Services → Add Integration → Loewe TV Remote API**.
-6. Enter the IP address of your TV and press **Submit**.  (The TV must be switched on, not in standby, during this step; see [Configuration](#configuration).)
+5. Home Assistant usually finds the TV by itself: it then appears under **Settings → Devices & Services → Discovered**; press **Add**, switch the TV on and press **Submit** (see [Finding the TV on the network](#finding-the-tv-on-the-network)). Otherwise add the integration via **Settings → Devices & Services → Add Integration → Loewe TV Remote API**.
+6. If you added it by hand: enter the IP address or host name of your TV and press **Submit**.  (The TV must be switched on, not in standby, during this step; see [Configuration](#configuration).)
 
 ### Manual Installation
 1. Copy `custom_components/loewe` into your Home Assistant `config/custom_components/` folder.
 2. Restart Home Assistant.
 3. Add the integration via **Settings → Devices & Services → Add Integration → Loewe TV Remote API**.
-4. Enter the IP address of your TV and press **Submit**.  (The TV must be switched on, not in standby, during this step; see [Configuration](#configuration).)
+4. Enter the IP address or host name of your TV and press **Submit**.  (The TV must be switched on, not in standby, during this step; see [Configuration](#configuration).)
 
 ---
 
 ## Configuration
-- Fully UI-based (config flow), just enter the IP address of your TV.
+- Fully UI-based (config flow): enter the IP address or the host name of your TV.
+- A host name is the one your router shows for the TV, followed by `.local`, e.g. `Loewe-Connect-32.local`: the TV answers to that name on the local network itself (mDNS), so this works with any router. It is kept as you enter it and looked up on every connection, so the TV stays reachable when the router gives it a new IP address. The short name without `.local` works only if your router's DNS knows it.
 - Performs `RequestAccess` handshake on first setup.
 - Resource path defaults to `/loewe_tablet_0001`.
-- The TV must be switched on while you add the integration. In standby it does not answer, and the integration reaches it only by its IP address: it pairs with the TV and reads the TV's MAC addresses (LAN and WLAN), which it needs to switch the TV on later by Wake-on-LAN.
+- The TV must be switched on while you add the integration. In standby it does not answer, and the integration reaches it only by its IP address or host name: it pairs with the TV and reads the TV's MAC addresses (LAN and WLAN), which it needs to switch the TV on later by Wake-on-LAN.
+
+### Finding the TV on the network
+Home Assistant recognises the TV when it asks the router for its IP address (DHCP) with a host name starting with `Loewe`, e.g. `Loewe-Connect-32`.
+
+- A TV that is not set up yet appears under **Settings → Devices & Services → Discovered**, also while it is in standby. Pairing needs it switched on: if it does not answer, the dialog says so and you can try again after switching it on.
+- When the router gives a set-up TV a new IP address, the integration takes it over by itself and reconnects; entries with the default title `Loewe TV (<address>)` get the new address in the title too. A host name you entered yourself is never replaced.
+- The TV is recognised by its MAC addresses (LAN and WLAN), which the TV's device page lists; once set up, it is also followed under another host name.
+
+Discovery does not work when Home Assistant cannot see the DHCP requests of your network (e.g. a Docker container without host networking), when the TV has a fixed IP address, or when its host name in the router no longer starts with `Loewe` before the first setup. Then add the TV by hand with its IP address or host name.
 
 ### Switching on from standby
 To be switched on from Home Assistant, the TV has to keep its network interfaces on in standby. Enable this on the TV under **Multimedia/Netzwerk → Netzwerkeinstellungen → TV einschalten über LAN** (switch TV on via LAN) → **ein** (on). Without it, the TV cannot be switched on from Home Assistant.
