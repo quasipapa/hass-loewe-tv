@@ -11,6 +11,9 @@ index is next read (at the first use after a start).
 The index is written straight away when an entry is added; "used" times only
 change in memory and are written with the next addition or by async_flush
 (at shutdown), as they only steer the clean-up.
+
+Requests store pictures at the same time: the writes of one cache wait for
+each other. A write that fails is logged and never reaches the caller.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import logging
 import os
 import shutil
 import time
+import uuid
 from typing import Any, Optional
 
 import aiohttp
@@ -48,7 +52,10 @@ class DiskCache:
         self._index: dict[str, dict[str, Any]] = {}
         self._loaded = False
         self._dirty = False
-        self._lock = asyncio.Lock()
+        self._write_failed = False  # warned already; cleared by the next successful write
+        self._lock = asyncio.Lock()  # loading and clearing
+        # Every change to the folder; taken after _lock if both are needed, never before it
+        self._write_lock = asyncio.Lock()
 
     @property
     def path(self) -> str:
@@ -81,30 +88,38 @@ class DiskCache:
     async def async_put(
         self, key: str, value: dict[str, Any], content: Optional[bytes] = None, ext: str = ""
     ) -> None:
-        """Store an entry, with a file holding content if given."""
+        """Store an entry, with a file holding content if given (no entry if that can't be written)."""
         if not self.enabled:
             return
         await self._async_ensure_loaded()
         now = time.time()
         entry: dict[str, Any] = {**value, "checked": now, "used": now}
-        if content is not None:
-            entry["file"] = hashlib.sha1(key.encode()).hexdigest() + ext
-            await self._hass.async_add_executor_job(self._write_file, entry["file"], content)
-        self._index[key] = entry
-        self._dirty = True
+        async with self._write_lock:
+            if content is not None:
+                entry["file"] = hashlib.sha1(key.encode()).hexdigest() + ext
+                if not await self._async_write(entry["file"], content):
+                    return
+            self._index[key] = entry
+            self._dirty = True
         await self.async_flush()
 
     async def async_flush(self) -> None:
-        """Write the index if it changed."""
-        if not self._dirty or not self.enabled:
-            return
-        self._dirty = False
-        index = json.dumps(self._index)
-        await self._hass.async_add_executor_job(self._write_file, INDEX_FILE, index.encode())
+        """Write the index if it changed; after a failure it counts as changed still."""
+        async with self._write_lock:
+            # The write this one waited for may have included its changes
+            if not self._dirty or not self.enabled:
+                return
+            self._dirty = False
+            written = False
+            try:
+                written = await self._async_write(INDEX_FILE, json.dumps(self._index).encode())
+            finally:  # also when cancelled
+                if not written:
+                    self._dirty = True
 
     async def async_clear(self) -> None:
         """Remove every entry and file (also while disabled)."""
-        async with self._lock:
+        async with self._lock, self._write_lock:
             self._index = {}
             self._loaded = True
             self._dirty = False
@@ -153,6 +168,22 @@ class DiskCache:
                     self._remove_file(entry["file"])
         return kept, removed
 
+    # ---------- files ----------
+
+    async def _async_write(self, name: str, content: bytes) -> bool:
+        """Write a file; False (and one warning until a write succeeds) if that fails."""
+        try:
+            await self._hass.async_add_executor_job(self._write_file, name, content)
+        except OSError as err:
+            _LOGGER.log(
+                logging.DEBUG if self._write_failed else logging.WARNING,
+                "Could not write to the %s image cache: %s", self._folder, err,
+            )
+            self._write_failed = True
+            return False
+        self._write_failed = False
+        return True
+
     # ---------- files (executor) ----------
 
     def _read_file(self, name: str) -> Optional[bytes]:
@@ -165,10 +196,15 @@ class DiskCache:
     def _write_file(self, name: str, content: bytes) -> None:
         os.makedirs(self.path, exist_ok=True)
         target = os.path.join(self.path, name)
-        temp = f"{target}.tmp"
-        with open(temp, "wb") as file:
-            file.write(content)
-        os.replace(temp, target)
+        # A name of its own: another TV's cache may write the same file right now
+        temp = f"{target}.{uuid.uuid4().hex}.tmp"
+        try:
+            with open(temp, "xb") as file:
+                file.write(content)
+            os.replace(temp, target)
+        except OSError:
+            self._remove_file(os.path.basename(temp))
+            raise
 
     def _remove_file(self, name: str) -> None:
         try:

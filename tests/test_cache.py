@@ -7,7 +7,11 @@ Verifies openspec/specs/image-cache.
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import io
+import os
+import time
 
 import pytest
 from PIL import Image
@@ -43,6 +47,41 @@ def _logo_listings(aioclient_mock) -> None:
     aioclient_mock.get(LISTING.format("germany"), json=[{"name": "zdf-de.png", "type": "file"}])
     aioclient_mock.get(LISTING.format("international"), json=[])
     aioclient_mock.get(ZDF_LOGO, content=_png(), headers={"Content-Type": "image/png"})
+
+
+@pytest.fixture
+def slow_writes(monkeypatch):
+    """Files take a moment to write, so writes asked for at the same time overlap."""
+    replace = os.replace
+
+    def slow_replace(source, target):
+        time.sleep(0.02)
+        replace(source, target)
+
+    monkeypatch.setattr("custom_components.loewe.cache.os.replace", slow_replace)
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    """A disk that can be full: disk["full"] = True fails every write to the cache."""
+    state = {"full": False}
+    replace = os.replace
+
+    def replace_unless_full(source, target):
+        if state["full"]:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        replace(source, target)
+
+    monkeypatch.setattr("custom_components.loewe.cache.os.replace", replace_unless_full)
+    return state
+
+
+def _warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "loewe" in r.name]
+
+
+def _leftovers(config_dir) -> list:
+    return list((config_dir / ".cache" / "loewe").rglob("*.tmp"))
 
 
 def _calls_to(aioclient_mock, host: str) -> int:
@@ -101,6 +140,132 @@ async def test_entries_unused_for_90_days_are_removed_at_start(hass, config_dir,
     assert await again.async_get("image:old") is None
     assert await again.async_get("image:new") is not None
     assert len(list((config_dir / ".cache" / "loewe" / "artwork").glob("*.jpg"))) == 1
+
+
+# ---------- Writes at the same time ----------
+
+async def test_entries_stored_at_the_same_time_are_all_kept(hass, config_dir, slow_writes):
+    cache = DiskCache(hass, "artwork")
+
+    await asyncio.gather(
+        *(cache.async_put(f"title:{n}", {"url": f"https://img/{n}"}) for n in range(20)),
+        *(cache.async_put(f"image:{n}", {}, b"picture %d" % n, ".jpg") for n in range(5)),
+        *(cache.async_put("image:same", {}, b"same", ".jpg") for _ in range(5)),
+    )
+
+    again = DiskCache(hass, "artwork")  # as after a restart
+    for n in range(20):
+        assert (await again.async_get(f"title:{n}"))["url"] == f"https://img/{n}"
+    for n in range(5):
+        assert await again.async_read(await again.async_get(f"image:{n}")) == b"picture %d" % n
+    assert await again.async_read(await again.async_get("image:same")) == b"same"
+    assert not _leftovers(config_dir)
+
+
+async def test_index_writes_waiting_for_each_other_are_combined(hass, monkeypatch, slow_writes):
+    cache = DiskCache(hass, "artwork")
+    written = []
+    write_file = cache._write_file
+    monkeypatch.setattr(cache, "_write_file", lambda name, content: (written.append(name), write_file(name, content)))
+
+    await asyncio.gather(*(cache.async_put(f"title:{n}", {"url": None}) for n in range(20)))
+
+    assert len(written) <= 2
+
+
+async def test_two_tvs_store_the_same_pictures_at_the_same_time(hass, config_dir, slow_writes, caplog):
+    caches = [DiskCache(hass, "artwork") for _ in range(4)]  # each TV has its own
+
+    await asyncio.gather(
+        *(cache.async_put(f"image:{n}", {}, b"picture", ".jpg") for cache in caches for n in range(5))
+    )
+
+    assert not _warnings(caplog)
+    assert not _leftovers(config_dir)
+    again = DiskCache(hass, "artwork")
+    for n in range(5):
+        assert await again.async_read(await again.async_get(f"image:{n}")) == b"picture"
+
+
+async def test_clearing_while_pictures_are_stored(hass, config_dir, slow_writes, caplog):
+    cache = DiskCache(hass, "artwork")
+    await cache.async_put("image:old", {}, b"old", ".jpg")
+    storing = [
+        hass.async_create_task(cache.async_put(f"image:{n}", {}, b"picture", ".jpg")) for n in range(5)
+    ]
+    await asyncio.sleep(0.03)
+
+    await cache.async_clear()
+    await asyncio.gather(*storing)
+
+    assert not _warnings(caplog)
+    assert await cache.async_get("image:old") is None
+    again = DiskCache(hass, "artwork")
+    for n in range(5):  # stored before the clearing (and gone) or after it (and complete)
+        if entry := await again.async_get(f"image:{n}"):
+            assert await again.async_read(entry) == b"picture"
+
+
+# ---------- Failed writes ----------
+
+async def test_pictures_are_shown_when_the_disk_is_full(hass, aioclient_mock, config_dir, disk, caplog):
+    hass.config.country = "DE"
+    _wilsberg(aioclient_mock)
+    _logo_listings(aioclient_mock)
+    disk["full"] = True
+    artwork = ProgrammeArtwork(hass)
+
+    assert await artwork.async_image("Wilsberg") == (b"wilsberg", "image/jpeg")
+    assert await artwork.async_image("Wilsberg") == (b"wilsberg", "image/jpeg")
+    assert len(_warnings(caplog)) == 1
+    assert "artwork" in _warnings(caplog)[0]
+
+    logos = ChannelLogos(hass)
+    await logos.async_load()
+    assert await logos.async_image(logos.url_for("ZDF HD"), tile=False) == _png()
+    assert not _leftovers(config_dir)
+
+
+async def test_entries_of_a_failed_write_are_written_with_the_next(hass, disk, caplog):
+    cache = DiskCache(hass, "artwork")
+    disk["full"] = True
+    await cache.async_put("title:first", {"url": "https://img/1"})
+    disk["full"] = False
+    await cache.async_put("title:second", {"url": "https://img/2"})
+
+    again = DiskCache(hass, "artwork")
+    assert (await again.async_get("title:first"))["url"] == "https://img/1"
+    assert (await again.async_get("title:second"))["url"] == "https://img/2"
+
+    disk["full"] = True  # a write succeeded in between: warn again
+    await cache.async_put("title:third", {"url": None})
+    assert len(_warnings(caplog)) == 2
+
+
+async def test_failed_index_write_is_made_up_for_at_shutdown(hass, disk):
+    cache = DiskCache(hass, "artwork")
+    disk["full"] = True
+    await cache.async_put("title:x", {"url": "https://img/x"})
+    disk["full"] = False
+
+    await cache.async_flush()
+
+    assert await DiskCache(hass, "artwork").async_get("title:x") is not None
+
+
+async def test_cancelled_index_write_is_made_up_for(hass, config_dir, slow_writes):
+    cache = DiskCache(hass, "artwork")
+    request = hass.async_create_task(cache.async_put("title:x", {"url": "https://img/x"}))
+    await asyncio.sleep(0.01)
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    await hass.async_add_executor_job(time.sleep, 0.05)  # the write itself may still have ended
+    (config_dir / ".cache" / "loewe" / "artwork" / "index.json").unlink(missing_ok=True)
+
+    await cache.async_flush()
+
+    assert await DiskCache(hass, "artwork").async_get("title:x") is not None
 
 
 # ---------- Programme artwork ----------
