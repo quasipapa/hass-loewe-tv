@@ -1,5 +1,14 @@
 # Loewe TV (Home Assistant Integration)
 
+[![GitHub Release](https://img.shields.io/github/v/release/quasipapa/hass-loewetv-remoteapi?style=flat-square)](https://github.com/quasipapa/hass-loewetv-remoteapi/releases)
+[![License](https://img.shields.io/github/license/quasipapa/hass-loewetv-remoteapi?style=flat-square)](LICENSE)
+[![Marketplace Custom](https://img.shields.io/badge/Marketplace-Custom-blue.svg?style=flat-square)](#marketplace-recommended)
+[![Maintainer](https://img.shields.io/badge/maintainer-quasipapa-blue.svg?style=flat-square)](https://github.com/quasipapa)
+[![Last Commit](https://img.shields.io/github/last-commit/quasipapa/hass-loewetv-remoteapi/main?style=flat-square)](https://github.com/quasipapa/hass-loewetv-remoteapi/commits/main)
+[![Tests](https://img.shields.io/github/actions/workflow/status/quasipapa/hass-loewetv-remoteapi/tests.yaml?branch=main&label=tests&style=flat-square)](https://github.com/quasipapa/hass-loewetv-remoteapi/actions/workflows/tests.yaml)
+
+[![Open this integration on My Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=quasipapa&repository=hass-loewetv-remoteapi&category=integration)
+
 Custom integration for **Loewe Bild / SL420-era TVs** using the Loewe Remote API (SOAP over HTTP).
 
 > **This is a fork** of [gadgetbazza/hass-loewetv-remoteapi](https://github.com/gadgetbazza/hass-loewetv-remoteapi). It is not an official Loewe product, and it is not affiliated with or endorsed by Loewe Technology GmbH.
@@ -184,7 +193,27 @@ response_variable: guide
 
 ## Installation
 
-### HACS (recommended)
+### Marketplace (recommended)
+For Home Assistant 2026.11 or newer, where the built-in [Marketplace](https://www.home-assistant.io/integrations/marketplace/) replaces HACS.
+
+1. Press the button and confirm adding the custom repository:
+
+   [![Open this integration on My Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=quasipapa&repository=hass-loewetv-remoteapi&category=integration)
+
+   Or by hand: open **Settings → Marketplace**, select **Add from link**, enter `https://github.com/quasipapa/hass-loewetv-remoteapi` under **GitHub link**, select **Add** and open the repository from the list.
+
+   The Marketplace asks you to connect a GitHub account if you haven't yet; it needs one for custom repositories.
+2. Switch the TV on (not in standby): the set-up needs it.
+3. Select **Install**, and **Install** again in the dialog.
+4. The set-up opens by itself, usually without a restart: enter the IP address or host name of your TV and press **Submit** (see [Configuration](#configuration)). If you closed it, add the integration via **Settings → Devices & services → Add integration → Loewe TV Remote API**.
+
+Updates appear under **Settings → Updates** and need a restart of Home Assistant.
+
+**Already installed through HACS?** Home Assistant moves it to the Marketplace by itself when it is updated to 2026.11 or newer; your TV stays set up.
+
+**Already using the original integration?** Both install the same `loewe` integration, so only one of them can be installed. The Marketplace uninstalls an integration only together with its set-up: on the original's page, open the three dots menu, select **Uninstall** and then **Delete and uninstall**, which also deletes the TV's device and entities. Restart Home Assistant, then install this fork and set the TV up again.
+
+### HACS (Home Assistant before 2026.11)
 1. Open **HACS → Integrations → Custom Repositories**.
 2. Add:  
    ```
@@ -278,7 +307,7 @@ With the TV's own speakers, volume works on the TV as before.
 
 A remote control card that brings the media player and remote together, with the programme
 artwork filling the card behind the controls. It uses three popular frontend cards, all installable
-from HACS:
+from the Marketplace (or HACS):
 
 - [mini-media-player](https://github.com/kalkih/mini-media-player): power, volume, source and now playing
 - [Universal Remote Card](https://github.com/Nerwyn/android-tv-card): the keys
