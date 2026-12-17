@@ -39,6 +39,7 @@ Each rule lives in one place and everything else links to it:
 ## Git and releases
 
 - One branch per OpenSpec change (`<kind>/<change-name>`, e.g. `feat/add-sleep-timer`), one pull request into `main`. The maintainer merges once the checks are green; history on `main` is only added to.
+- `main` is protected on GitHub, for admins too: every change, a version bump included, reaches it through a pull request whose required checks (`pytest`, `hassfest`, `openspec`, `validate-hacs`) are green. Renaming one of these jobs in `.github/workflows/` needs the same rename in the branch protection, or pull requests wait for a check that never comes.
 - Pull requests answer the questions in `.github/pull_request_template.md`.
 - Upstream: contributions back to gadgetbazza are the maintainer's decision; open no upstream pull request unasked.
 - Release: raise `version` in `custom_components/loewe/manifest.json`, merge, then push the tag `v<version>`. The release workflow runs the tests and validation and publishes the GitHub release that HACS installs.
