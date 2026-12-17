@@ -26,6 +26,7 @@ The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, t
 - **Image cache**: channel logos and programme pictures are kept on disk and fetched online only when missing; the options menu can clear them or turn the cache off.
 - **Volume through an external amplifier** (HDMI ARC/CEC): volume up/down and mute reach the amplifier through the TV, and the volume slider through the amplifier's own media player.
 - **Switching on over WLAN**: Wake-on-LAN reaches a TV on WLAN too, and the power-on key waits until the TV answers (see [Switching on from standby](#switching-on-from-standby)).
+- **Drop-down lists of channels** for dashboards: one select entity per favourites list and per full channel list, filled also while the TV is off (see [Choosing channels from a list](#choosing-channels-from-a-list)).
 - **Finding the TV on the network**: Home Assistant discovers the TV by DHCP and follows its new IP address; it can also be added by host name (see [Finding the TV on the network](#finding-the-tv-on-the-network)).
 
 ### How this fork was made
@@ -90,6 +91,9 @@ data:
   - Menu, Back, Info, Home, arrow keys, OK
   - Red / Green / Yellow / Blue keys
 
+### Channel lists (select)
+- One select entity per channel list of the TV: **Favourites …** for each favourites list, **All channels …** for each full list (disabled by default). Choosing a channel switches the TV to it, also from standby; the select shows the channel being watched (see [Choosing channels from a list](#choosing-channels-from-a-list))
+
 ### Sensors
 - **Current Service**: the channel name, or the input name (e.g. HDMI 1)
 - **Current Programme**: the programme on the current channel, with start/end times, description and next programme as attributes
@@ -99,7 +103,7 @@ data:
 - **Recording**: on while the TV's DR+ recorder is recording, with the recording's `title` and `channel` as attributes
 
 ### Services
-- `loewe.refresh_sources`: re-read the AV inputs and channel lists from the TV (e.g. after a channel scan or renaming an input). Channels and inputs are otherwise loaded once at startup.
+- `loewe.refresh_sources`: re-read the AV inputs and channel lists from the TV right away (e.g. after a channel scan or renaming an input). Without it, the channel lists are read again at startup and about a minute after each time the TV is switched on, and the inputs at startup. Home Assistant keeps the channel lists, so they are also there after a restart while the TV is off.
 - `loewe.channel_up` / `loewe.channel_down`: step through the TV's channels.
 - `loewe.record`: programme a recording on the TV's DR+ recorder (see [Recording](#recording)).
 - `loewe.get_guide`: return a channel's programmes from the TV's guide (see [Programme guide](#programme-guide)).
@@ -115,6 +119,73 @@ data:
   media_content_type: channel
   media_content_id: "BBC TWO"   # or "2" for favourite number 2
 ```
+
+### Choosing channels from a list
+Each channel list of the TV is a select entity, so a drop-down list of channels can go on any
+dashboard card. A TV with a satellite and a DVB-T tuner gets, for example:
+
+| Entity | Channels |
+|---|---|
+| `select.lounge_tv_favourites_satellite` | the favourites list "Satellite" |
+| `select.lounge_tv_favourites_dvb_t` | the favourites list "DVB-T" |
+| `select.lounge_tv_all_channels_satellite` | every satellite channel (disabled by default) |
+| `select.lounge_tv_all_channels_dvb_t` | every DVB-T channel (disabled by default) |
+
+The last part is the list's name on your TV; the TV's device page under *Settings → Devices &
+services → Loewe TV* shows your entities.
+
+**A tile** with the drop-down list and the logo of the channel being watched:
+
+```yaml
+type: tile
+entity: select.lounge_tv_favourites_satellite
+name: Satellite
+show_entity_picture: true
+features:
+  - type: select-options
+```
+
+**Several lists on one card:**
+
+```yaml
+type: entities
+title: Channels
+entities:
+  - entity: select.lounge_tv_favourites_satellite
+    name: Satellite
+  - entity: select.lounge_tv_favourites_dvb_t
+    name: DVB-T
+```
+
+**A fixed channel**, as a button:
+
+```yaml
+type: button
+name: BBC TWO
+icon: mdi:television-play
+tap_action:
+  action: perform-action
+  perform_action: select.select_option
+  target:
+    entity_id: select.lounge_tv_favourites_satellite
+  data:
+    option: "2. BBC TWO"
+```
+
+The option is the text in the list, with the channel's number, and changes when you renumber your
+favourites. For automations, `media_player.play_media` with the channel name is the safer choice (see
+[Switching channels from automations](#switching-channels-from-automations)); use the select when the
+same channel is in several lists and it matters which one the TV uses.
+
+- **Full lists** can hold hundreds of channels, which makes a long drop-down list. To use one, open it
+  on the device page (under the disabled entities) and enable it in its settings. On a TV without
+  favourites they are enabled from the start.
+- **Unknown** as the state means that the TV is not showing a channel of this list: it is on another
+  list's channel, on an input, playing a recording, or off.
+- **In standby** the TV switches on with the channel you choose; it takes a moment until the select
+  shows it. If the TV does not answer at all (in deep standby or off at the mains), Home Assistant
+  shows an error: switch the TV on first (see [Switching on from standby](#switching-on-from-standby)).
+- **Unavailable** means that the TV no longer has this list.
 
 ### Recording
 On TVs with a DR+ recorder (a built-in or USB disk), `loewe.record` programmes a recording timer:

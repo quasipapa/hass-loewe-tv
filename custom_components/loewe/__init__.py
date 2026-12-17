@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log, stored channel lists.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Loewe TV integration for Home Assistant."""
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .const import (
     DEFAULT_RESOURCE_PATH,
     PLATFORMS,
 )
-from .coordinator import REPEAT_DAYS, LoeweConfigEntry, LoeweTVCoordinator
+from .coordinator import REPEAT_DAYS, LoeweConfigEntry, LoeweTVCoordinator, channel_store
 from . import redact
 from .network import async_get_device_mac
 
@@ -170,6 +170,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LoeweConfigEntry) -> boo
         resource_path=entry.data.get(CONF_RESOURCE_PATH, DEFAULT_RESOURCE_PATH),
         entry=entry,
     )
+    await coordinator.async_load_stored_channel_lists()
     await coordinator.async_config_entry_first_refresh()
     _async_update_tv_identity(hass, entry, coordinator)
 
@@ -230,3 +231,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: LoeweConfigEntry) -> bo
     """Unload a Loewe TV config entry."""
     await entry.runtime_data.async_flush_caches()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: LoeweConfigEntry) -> None:
+    """Delete the removed TV's stored channel lists."""
+    await channel_store(hass, entry).async_remove()

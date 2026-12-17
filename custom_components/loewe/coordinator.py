@@ -1,9 +1,9 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
 from __future__ import annotations
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any, Optional
 from xml.sax.saxutils import escape
@@ -34,6 +34,7 @@ from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_UNAVAILABLE, ST
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo, format_mac
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.components.media_player import (
@@ -81,6 +82,11 @@ AV_NAMES_ATTEMPTS = 10
 # AV_NAMES_REFRESH seconds (one GetChannelList call).
 AV_NAMES_REFRESH = 60
 
+# The channel lists are read again this long after each power-on, in the
+# background: the TV is slow while it boots, and reading ~600 channels takes
+# it 10 to 16 s.
+CHANNEL_LISTS_DELAY = 60
+
 # Recording timers change rarely (and only from the TV's menu or our own
 # record action, which refreshes them at once), so they are polled slowly,
 # plus just after a timer is due to start or end so "recording now" is prompt.
@@ -101,6 +107,13 @@ GUIDE_MAX_PROGRAMMES = 1000
 REPEAT_DAYS = {"weekdays": 0x3E, "daily": 0x7F}
 
 type LoeweConfigEntry = ConfigEntry[LoeweTVCoordinator]
+
+CHANNEL_STORE_VERSION = 1
+
+
+def channel_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:
+    """Where an entry's channel lists are kept, for when the TV can't be asked."""
+    return Store(hass, CHANNEL_STORE_VERSION, f"{DOMAIN}.channels.{entry.entry_id}")
 
 
 class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -140,14 +153,22 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._reachable = True
 
         # Channel lists (loaded with the AV sources) and the now-playing cache.
-        # *_lists keep each TV list ({"name", "channels"}); *_channels are all of them in one
+        # *_lists keep each TV list ({"view", "name", "channels"}); *_channels are all of them in one
         self.favourite_lists: list[dict[str, Any]] = []
         self.channel_lists: list[dict[str, Any]] = []
         self.favourite_channels: list[dict[str, str]] = []
         self.all_channels: list[dict[str, str]] = []
         self._channels_by_uuid: dict[str, dict[str, str]] = {}
         self._channels_by_key: dict[str, dict[str, str]] = {}
+        # Every list of the TV is known (False after an incomplete first read)
+        self.channel_lists_complete = False
+        # Address of a channel's logo tile, set by the media player that serves it
+        self.logo_thumbnail: Optional[Callable[[dict[str, str]], Optional[str]]] = None
         self._sources_loaded = False
+        self._channel_store = channel_store(hass, entry) if entry else None
+        self._stored_lists: Optional[dict[str, Any]] = None
+        self._lists_lock = asyncio.Lock()  # one read of the lists at a time
+        self._lists_task: Optional[asyncio.Task] = None
         self._avlist_view: Optional[str] = None
         self._av_names_attempts = 0
         self._av_names_checked_at = 0.0
@@ -215,6 +236,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._reachable:
                 _LOGGER.info("Loewe TV at %s is not responding; treating it as off", self.soap.host)
                 self._reachable = False
+            self._was_on = False  # answering again, it has been switched on
             self._clear_now_playing()
             return {
                 "status": {"ha_state": MediaPlayerState.OFF},
@@ -236,9 +258,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not status:
             raise UpdateFailed("Loewe TV returned an empty status, even after re-pairing")
         is_on = status.get("ha_state") == MediaPlayerState.ON
+        switched_on = is_on and not self._was_on
         if is_on:
             self._last_on_at = time.monotonic()
-            if not self._was_on:
+            if switched_on:
                 # Each power-on is a fresh boot that can hand out placeholder
                 # names again: give the retries a new round, the first one
                 # AV_NAMES_RETRY after it came on
@@ -252,7 +275,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.async_refresh_sources()
             except Exception as e:
                 _LOGGER.debug("Unable to refresh sources: %s", e)
-        elif status.get("ha_state") == MediaPlayerState.ON:
+        elif is_on:
+            if switched_on:
+                self._schedule_channel_lists_read()
             await self._async_retry_av_names()
 
         # Timers are readable in standby too
@@ -568,8 +593,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._wake_task = None
 
     async def async_shutdown(self) -> None:
-        """Cancel a pending power-on, then shut the coordinator down."""
+        """Cancel a pending power-on or read of the channel lists, then shut the coordinator down."""
         self._cancel_wake()
+        if self._lists_task:
+            self._lists_task.cancel()
         await super().async_shutdown()
 
     async def _async_follow_up_power_on(self) -> None:
@@ -634,13 +661,17 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             await asyncio.sleep(max(0.0, started + WAKE_CHECK_INTERVAL - time.monotonic()))
 
-        # From here on a TV dropping off the network is starting up (POWER_ON_GRACE)
+        self._follow_power_on()
+        await self.async_inject_rc_key(LOEWE_RC_CODES["power_on"])
+
+    def _follow_power_on(self) -> None:
+        """Follow the TV as it switches on: from here on, dropping off the network means
+        that it is starting up (POWER_ON_GRACE)."""
         self._power_on_at = time.monotonic()
         if self._entry:
             self._entry.async_create_background_task(
                 self.hass, self._async_follow_up_power_on(), "loewe_power_on_follow_up"
             )
-        await self.async_inject_rc_key(LOEWE_RC_CODES["power_on"])
 
     # ---------------------- Sources / Channels ----------------------
 
@@ -654,14 +685,16 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         resp = await self._safe_request("GetListOfChannelLists", extra_xml=extra)
         return parsers.parse_channel_lists(resp)
 
-    async def async_get_channel_list(self, view_id: str) -> list[dict[str, str]]:
+    async def async_get_channel_list(self, view_id: str) -> Optional[list[dict[str, str]]]:
         """Retrieve all items of a channel list (AV inputs or TV channels), page by page.
 
-        Some TVs ignore the requested range and return the whole list in one
-        reply, so duplicate items are dropped and a page adding nothing ends the loop.
+        None if the TV didn't answer for every page. Some TVs ignore the requested
+        range and return the whole list in one reply, so duplicate items are
+        dropped and a page adding nothing ends the loop.
         """
         items: list[dict[str, str]] = []
         seen: set[str] = set()
+        total: Optional[int] = None
         while len(items) < MAX_CHANNELS:
             extra = f"""
                 <ltv:ChannelListView>{escape(view_id)}</ltv:ChannelListView>
@@ -672,7 +705,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 </ltv:QueryParameters>
             """
             resp = await self._safe_request("GetChannelList", extra_xml=extra)
+            expected = total
             page, total = parsers.parse_channel_list_page(resp)
+            if resp is None or (expected is not None and total is None):
+                return None
             new = [item for item in page if item["locator"] not in seen]
             seen.update(item["locator"] for item in new)
             items.extend(new)
@@ -700,44 +736,110 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         and satellite) has a favourites list and a full list per tuner, and can
         be tuned from any of them, so every one of those is loaded.
         """
-        lists_ = await self.async_get_channel_lists()
-        if not lists_:
-            _LOGGER.debug("No channel lists available; will retry on the next poll")
-            return
+        async with self._lists_lock:
+            lists_ = await self.async_get_channel_lists()
+            if not lists_:
+                _LOGGER.debug("No channel lists available; will retry on the next poll")
+                return
 
-        def of_type(prefix: str) -> list[dict[str, Any]]:
-            return [c for c in lists_ if c["view"].lower().startswith(prefix)]
+            # The AV list is historically named '#3051'; fall back to the view prefix
+            avlist = next((c for c in lists_ if c.get("name") == "#3051"), None) or next(
+                iter(_lists_of_type(lists_, "avlist")), None
+            )
 
-        # The AV list is historically named '#3051'; fall back to the view prefix
-        avlist = next((c for c in lists_ if c.get("name") == "#3051"), None) or next(
-            iter(of_type("avlist")), None
-        )
+            self._avlist_view = avlist["view"] if avlist else None
+            self.available_sources = (await self.async_get_channel_list(avlist["view"]) or []) if avlist else []
+            self._av_names_attempts = 0
+            self._av_names_checked_at = time.monotonic()
+            await self._async_read_channel_lists(lists_)
+            self._sources_loaded = True
+            await self.logos.async_load()
+            _LOGGER.info(
+                "Loaded %d AV sources, %d favourite channels, %d channels in total",
+                len(self.available_sources), len(self.favourite_channels), len(self.all_channels),
+            )
 
-        self._avlist_view = avlist["view"] if avlist else None
-        self.available_sources = await self.async_get_channel_list(avlist["view"]) if avlist else []
-        self._av_names_attempts = 0
-        self._av_names_checked_at = time.monotonic()
-        self.favourite_lists = await self._async_get_channel_lists_of(of_type("favlist"))
-        self.channel_lists = await self._async_get_channel_lists_of(of_type("fastscan"))
-        self.favourite_channels = [c for lst in self.favourite_lists for c in lst["channels"]]
-        self.all_channels = [c for lst in self.channel_lists for c in lst["channels"]]
-        self._index_channels()
-        self._sources_loaded = True
-        await self.logos.async_load()
-        _LOGGER.info(
-            "Loaded %d AV sources, %d favourite channels, %d channels in total",
-            len(self.available_sources), len(self.favourite_channels), len(self.all_channels),
-        )
+    async def _async_read_channel_lists(self, lists_: list[dict[str, Any]]) -> None:
+        """Read the favourites and full lists, and use and store them if every one was read.
+
+        After an incomplete read the lists known so far stay in use. With none
+        known, what was read is used, but not stored.
+        """
+        favourite_views = _lists_of_type(lists_, "favlist")
+        channel_views = _lists_of_type(lists_, "fastscan")
+        favourites, favourites_complete = await self._async_get_channel_lists_of(favourite_views)
+        channels, channels_complete = await self._async_get_channel_lists_of(channel_views)
+        # An overview without any TV channel list is no answer either
+        complete = bool(favourite_views or channel_views) and favourites_complete and channels_complete
+        if not complete:
+            _LOGGER.debug("The TV did not answer for all channel lists")
+            if self.favourite_lists or self.channel_lists:
+                return
+        self._use_channel_lists(favourites, channels)
+        self.channel_lists_complete = complete
+        if complete:
+            await self._async_store_channel_lists()
 
     async def _async_get_channel_lists_of(
         self, lists_: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        """Load the given channel lists as [{"name", "channels"}], leaving out empty ones."""
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Load the given channel lists as [{"view", "name", "channels"}], leaving out empty
+        ones; and whether the TV gave all of them."""
         loaded = []
+        complete = True
         for lst in lists_:
             if channels := await self.async_get_channel_list(lst["view"]):
-                loaded.append({"name": lst.get("name") or lst["view"], "channels": channels})
-        return loaded
+                loaded.append({"view": lst["view"], "name": lst.get("name") or lst["view"], "channels": channels})
+            elif channels is None or lst.get("total"):  # not answered, or empty against the overview
+                complete = False
+        return loaded, complete
+
+    def _use_channel_lists(
+        self, favourites: list[dict[str, Any]], channels: list[dict[str, Any]]
+    ) -> None:
+        self.favourite_lists = favourites
+        self.channel_lists = channels
+        self.favourite_channels = [c for lst in favourites for c in lst["channels"]]
+        self.all_channels = [c for lst in channels for c in lst["channels"]]
+        self._index_channels()
+
+    async def _async_store_channel_lists(self) -> None:
+        """Keep the lists for the next start, if they changed."""
+        lists_ = {"favourites": self.favourite_lists, "all_channels": self.channel_lists}
+        if self._channel_store and lists_ != self._stored_lists:
+            await self._channel_store.async_save(lists_)
+            self._stored_lists = lists_
+
+    async def async_load_stored_channel_lists(self) -> None:
+        """Use the lists of the last complete read until the TV has been asked."""
+        if not self._channel_store:
+            return
+        try:
+            stored = await self._channel_store.async_load()
+        except HomeAssistantError as err:  # e.g. written by a later version
+            _LOGGER.warning("Could not read the stored channel lists: %s", err)
+            return
+        if not stored:
+            return
+        self._stored_lists = stored
+        self._use_channel_lists(stored["favourites"], stored["all_channels"])
+        self.channel_lists_complete = True
+        await self.logos.async_load()
+
+    def _schedule_channel_lists_read(self) -> None:
+        """Read the channel lists again in the background, now that the TV was switched on."""
+        if self._entry and (self._lists_task is None or self._lists_task.done()):
+            self._lists_task = self._entry.async_create_background_task(
+                self.hass, self._async_read_channel_lists_again(), "loewe_channel_lists"
+            )
+
+    async def _async_read_channel_lists_again(self) -> None:
+        await asyncio.sleep(CHANNEL_LISTS_DELAY)
+        if not self._was_on:
+            return
+        async with self._lists_lock:
+            await self._async_read_channel_lists(await self.async_get_channel_lists())
+        self.async_update_listeners()
 
     async def _async_refresh_av_names_on_input(self) -> None:
         """Re-read the AV input names while one is showing (CEC renames, see AV_NAMES_REFRESH)."""
@@ -960,8 +1062,19 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return self.current_channel["name"]
         return self.current_source_name
 
+    @property
+    def is_off(self) -> bool:
+        """The TV was off at the last poll: in standby, or not answering (see `reachable`)."""
+        device = (self.data or {}).get("device") or {}
+        return device.get("ha_state") == MediaPlayerState.OFF
+
+    @property
+    def reachable(self) -> bool:
+        """The TV answered the last poll; off and reachable is standby."""
+        return self._reachable
+
     async def async_set_channel(self, locator: str) -> bool:
-        """Switch the TV to a given locator via ZapToMedia."""
+        """Switch the TV to a given locator via ZapToMedia; from standby, it switches on with it."""
         extra = f"""
             <ltv:Player>0</ltv:Player>
             <ltv:Locator>{escape(locator)}</ltv:Locator>
@@ -969,12 +1082,16 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         resp = await self._safe_request("ZapToMedia", extra_xml=extra)
 
         ok = bool(resp)  # ZapToMedia gives an empty but syntactically valid response on success
-        if ok:
+        if ok and self.is_off:
+            # Nothing to show until the TV reports on; the polls find the channel then
+            self._follow_power_on()
+        elif ok:
             # Optimistic update; the next poll fetches the programme for the new channel
             self.current_locator = locator
             self.current_channel = self.lookup_channel(locator)
             if self.current_channel:
                 self.last_tv_locator = locator  # remember last TV channel
+                self._show_channel(self.current_channel)
             self._event_locator = None
             await self.async_request_refresh()
             if self._entry:
@@ -985,6 +1102,13 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("ZapToMedia failed for locator %s", locator)
 
         return ok
+
+    def _show_channel(self, channel: dict[str, str]) -> None:
+        """Show the new channel in every entity at once, its programme with the next poll."""
+        if self.data is None or self.data.get("channel") == channel:
+            return
+        self.data = {**self.data, "channel": channel, "event": {}, "next_event": {}, "artwork": None}
+        self.async_update_listeners()
 
     async def _async_follow_up_events(self, locator: str) -> None:
         """After a zap from HA, re-check the programme a few times until the EPG has it.
@@ -1286,3 +1410,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 def _local_datetime(value: datetime) -> datetime:
     """Treat a naive date/time (as service calls usually give) as HA's local time."""
     return value if value.tzinfo else value.replace(tzinfo=dt_util.get_default_time_zone())
+
+
+def _lists_of_type(lists_: list[dict[str, Any]], prefix: str) -> list[dict[str, Any]]:
+    """The TV's lists whose view name starts with `prefix`."""
+    return [c for c in lists_ if c["view"].lower().startswith(prefix)]
