@@ -151,6 +151,7 @@ def short_waits(monkeypatch):
     monkeypatch.setattr(coordinator_module, "WAKE_CHECK_INTERVAL", 0.01)
     monkeypatch.setattr(coordinator_module, "WAKE_TIMEOUT", 0.3)
     monkeypatch.setattr(coordinator_module, "FOLLOW_UP_INTERVAL", 0.01)
+    monkeypatch.setattr(coordinator_module, "CHANNEL_LISTS_DELAY", 0.01)
 
 
 @pytest.fixture

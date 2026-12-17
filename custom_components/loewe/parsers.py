@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, MAC addresses for Wake-on-LAN.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, MAC addresses for Wake-on-LAN, channel titles.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Response parsers for Loewe TV SOAP API."""
 
@@ -287,6 +287,11 @@ def parse_channel_list_page(xml: Optional[str]) -> tuple[list[dict[str, str]], O
 def parse_channel_list(xml: Optional[str]) -> list[dict[str, str]]:
     """Parse a GetChannelList SOAP response into its items (see parse_channel_list_page)."""
     return parse_channel_list_page(xml)[0]
+
+
+def channel_title(channel: dict[str, str]) -> str:
+    """A channel or input as shown in lists: "<number>. <name>"."""
+    return f"{channel['number']}. {channel['name']}" if channel.get("number") else channel["name"]
 
 
 def parse_event(xml: Optional[str]) -> dict[str, Any]:

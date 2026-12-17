@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy, channel logos for the selects.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Media Player platform for Loewe TV."""
 
@@ -33,6 +33,7 @@ from homeassistant.util import slugify
 
 from .const import LOEWE_HDR_CODES, LOEWE_RC_CODES, RC_ALPHABET_HDR
 from .coordinator import LoeweConfigEntry, LoeweTVCoordinator
+from .parsers import channel_title
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,6 +125,13 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         await super().async_added_to_hass()
         self._track_amplifier()
         self.async_on_remove(self._stop_tracking_amplifier)
+        # The channel selects show the logos through this entity's image proxy
+        self.coordinator.logo_thumbnail = self._logo_thumbnail
+        self.async_on_remove(self._withdraw_logo_thumbnail)
+
+    @callback
+    def _withdraw_logo_thumbnail(self) -> None:
+        self.coordinator.logo_thumbnail = None
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -375,7 +383,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         """Playable items for TV channels (with their logos) or, without logos, AV inputs."""
         return [
             BrowseMedia(
-                title=f"{item['number']}. {item['name']}" if item.get("number") else item["name"],
+                title=channel_title(item),
                 media_class=MediaClass.CHANNEL,
                 media_content_id=item["locator"],
                 media_content_type=MediaType.CHANNEL,
@@ -417,10 +425,6 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         )
 
     # ---------- Programme guide ----------
-    @staticmethod
-    def _channel_title(channel: dict[str, str]) -> str:
-        return f"{channel['number']}. {channel['name']}" if channel.get("number") else channel["name"]
-
     def _guide_lists(self) -> list[dict[str, Any]]:
         """Lists offered in the guide, with only their channels that have a guide:
         the favourites lists, or every full list if there are no favourites."""
@@ -435,7 +439,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         return [
             _directory(
                 f"{GUIDE_PREFIX}{self.coordinator.channel_key(channel)}",
-                self._channel_title(channel),
+                channel_title(channel),
                 MediaClass.DIRECTORY,
                 media_class=MediaClass.CHANNEL,
                 thumbnail=self._logo_thumbnail(channel),
@@ -480,7 +484,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
                 _directory(f"{base}/{day.isoformat()}", _day_title(day, today), MediaClass.EPISODE)
                 for day in days
             ]
-            return _directory(base, self._channel_title(channel), MediaClass.DIRECTORY, children)
+            return _directory(base, channel_title(channel), MediaClass.DIRECTORY, children)
 
         try:
             day = date.fromisoformat(parts[1])
@@ -501,7 +505,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
                 )
                 for p in on_day
             ]
-            title = f"{self._channel_title(channel)}: {_day_title(day, today)}"
+            title = f"{channel_title(channel)}: {_day_title(day, today)}"
             return _directory(day_id, title, MediaClass.EPISODE, children)
 
         programme = next((p for p in on_day if str(p["start"]) == parts[2]), None)

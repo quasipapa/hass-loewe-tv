@@ -3,6 +3,13 @@
 """Shared fixtures for the Loewe TV tests."""
 
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.loewe import coordinator as coordinator_module
+from custom_components.loewe.const import DOMAIN
+from custom_components.loewe.soap import LoeweSoapClient
+
+from .fake_tv import HOST, FakeTV
 
 
 @pytest.fixture(autouse=True)
@@ -16,3 +23,43 @@ def config_dir(hass, tmp_path):
     """A config folder of the test's own, so the image cache (.cache/loewe) starts empty."""
     hass.config.config_dir = str(tmp_path)
     return tmp_path
+
+
+@pytest.fixture
+def fake_tv(monkeypatch, aioclient_mock) -> FakeTV:
+    """A TV with channel lists that the integration reaches through its SOAP client."""
+    tv = FakeTV()
+
+    async def request(self, action, body, **kwargs):
+        return await tv.request(action, body, **kwargs)
+
+    async def request_access(self, device_name):
+        return None
+
+    async def host_mac(hass):
+        return "aa:bb:cc:00:00:10"
+
+    monkeypatch.setattr(LoeweSoapClient, "request", request)
+    monkeypatch.setattr(LoeweSoapClient, "request_access", request_access)
+    monkeypatch.setattr("custom_components.loewe.async_get_device_mac", host_mac)
+    monkeypatch.setattr(coordinator_module, "CHANNEL_LISTS_DELAY", 0.01)
+    monkeypatch.setattr(coordinator_module, "RECONNECT_GRACE", 0)
+    monkeypatch.setattr(coordinator_module, "FOLLOW_UP_INTERVAL", 0.01)
+    # No channel logos unless a test adds some
+    for folder in ("united-states", "international"):
+        aioclient_mock.get(
+            f"https://api.github.com/repos/tv-logo/tv-logos/contents/countries/{folder}", json=[]
+        )
+    return tv
+
+
+@pytest.fixture
+def loewe_entry(hass, hass_storage) -> MockConfigEntry:
+    """The TV's config entry, not set up yet; storage is in memory (hass_storage)."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Loewe TV",
+        data={"host": HOST, "resource_path": "/loewe_tablet_0001", "client_mac": "aa:bb:cc:00:00:10"},
+    )
+    entry.add_to_hass(hass)
+    return entry

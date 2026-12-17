@@ -52,5 +52,13 @@
       "logos_cleared": "The channel logos were deleted. They are fetched again when next shown.",
       "artwork_cleared": "The programme pictures were deleted. Titles are looked up again when next shown."
     }
+  },
+  "exceptions": {
+    "tv_is_off": {
+      "message": "The Loewe TV is off and does not answer. Switch it on to change the channel."
+    },
+    "channel_not_switched": {
+      "message": "The Loewe TV did not switch to {channel}."
+    }
   }
 }
