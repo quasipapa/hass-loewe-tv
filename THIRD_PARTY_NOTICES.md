@@ -1,6 +1,6 @@
 # Third-party notices
 
-The integration contains no third-party code or images. At run time, on the user's Home Assistant, it fetches data and pictures from the services below. Their names and marks belong to their owners.
+The integration contains no third-party code. The only third-party images it contains are the Loewe brand images (see [Loewe](#loewe)). At run time, on the user's Home Assistant, it fetches data and pictures from the services below. Their names and marks belong to their owners.
 
 ## TVmaze
 
@@ -16,4 +16,4 @@ Channel logos come from the [tv-logo/tv-logos](https://github.com/tv-logo/tv-log
 
 ## Loewe
 
-Loewe is a trademark of Loewe Technology GmbH. This integration is not an official Loewe product and is not affiliated with or endorsed by Loewe.
+Loewe is a trademark of Loewe Technology GmbH. The images in `custom_components/loewe/brand/` show the Loewe word mark, so that Home Assistant can identify the integration; they are unmodified copies from the [Home Assistant brands repository](https://github.com/home-assistant/brands/tree/master/custom_integrations/loewe). The mark belongs to its owner and is not covered by this repository's licence. This integration is not an official Loewe product and is not affiliated with or endorsed by Loewe.
