@@ -15,7 +15,7 @@ import time
 
 import pytest
 from PIL import Image
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.loewe.artwork import ProgrammeArtwork
 from custom_components.loewe.cache import DiskCache

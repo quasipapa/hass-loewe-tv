@@ -1,4 +1,4 @@
-# Test dependencies. pytest-homeassistant-custom-component pins the matching
-# Home Assistant release (0.13.375 = Home Assistant 2026.10.4); Dependabot
-# raises it.
-pytest-homeassistant-custom-component==0.13.375
+# Test dependencies. pytest-homeassistant is released with Home Assistant and
+# pins the release of the same number; Dependabot raises it. The bluetooth extra
+# installs the habluetooth version of that release: do not pin habluetooth here.
+pytest-homeassistant[bluetooth]==2026.12.3

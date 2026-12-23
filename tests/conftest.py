@@ -3,7 +3,7 @@
 """Shared fixtures for the Loewe TV tests."""
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.loewe import coordinator as coordinator_module
 from custom_components.loewe.const import DOMAIN

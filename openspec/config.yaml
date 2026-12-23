@@ -13,7 +13,7 @@ context: |
   version: hacs.json.
   Users are home owners with one TV; the TV may have several tuners (DVB-T,
   satellite), each with its own favourites and full channel list.
-  Tests must not reach the network: pytest-homeassistant-custom-component with
+  Tests must not reach the network: pytest-homeassistant with
   aioclient_mock. CI has no TV: behaviour that needs one is checked by hand on
   a real Loewe TV and listed in the pull request.
   External picture sources are used without accounts by default (TVmaze,
