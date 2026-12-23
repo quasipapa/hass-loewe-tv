@@ -127,7 +127,7 @@ async def test_setup_form_asks_for_ip_address_or_host_name(hass):
 
 def _registered_device(hass, entry_data: dict):
     from homeassistant.helpers import device_registry as dr
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.loewe.coordinator import LoeweTVCoordinator
 
@@ -135,7 +135,7 @@ def _registered_device(hass, entry_data: dict):
     entry.add_to_hass(hass)
     coordinator = LoeweTVCoordinator(hass, HOST, "/loewe_tablet_0001", entry)
     return dr.async_get(hass).async_get_or_create(
-        config_entry_id=entry.entry_id, **coordinator.device_info
+        config_entry_id=entry.entry_id, **coordinator.device_info.as_dict()
     )
 
 
@@ -318,7 +318,7 @@ async def test_only_loewe_host_names_are_discovered(hass, hostname, offered):
 # ---------- A known TV's new IP address is followed ----------
 
 def _known_tv(hass, host: str = HOST, title: str | None = None, **data):
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN,

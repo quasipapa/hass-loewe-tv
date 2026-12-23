@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.loewe.artwork import ProgrammeArtwork, TvmazeArtwork, series_title
 from custom_components.loewe.const import CONF_TMDB_API_KEY, DOMAIN

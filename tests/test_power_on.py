@@ -14,7 +14,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.loewe import _async_update_tv_identity, coordinator as coordinator_module, parsers
 from custom_components.loewe.const import DOMAIN
