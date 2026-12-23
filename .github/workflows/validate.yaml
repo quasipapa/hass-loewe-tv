@@ -39,4 +39,4 @@ jobs:
           node-version: "22"
 
       - name: Validate specs and changes (OpenSpec)
-        run: npx -y @fission-ai/openspec@2.3.0 validate --all --strict
+        run: npx -y @fission-ai/openspec@2.4.2 validate --all --strict

@@ -13,7 +13,7 @@ Behaviour is specified in `openspec/specs/<capability>/spec.md`; project context
 - The archived `design.md` is the decision record; there are no separate ADRs.
 - Ideas and bugs are GitHub issues.
 
-Run OpenSpec with telemetry off: `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.3.0 validate --all --strict` (the version CI uses).
+Run OpenSpec with telemetry off: `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict` (the version CI uses).
 
 ## Single source
 
