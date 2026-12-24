@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy, channel logos for the selects.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy, channel logos for the selects, power-off shown by the coordinator.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Media Player platform for Loewe TV."""
 
@@ -800,7 +800,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
 
     # ---------- Commands ----------
     def _set_optimistic(self, **device_changes: Any) -> None:
-        """Publish an optimistic device state (power/volume/mute) to all entities.
+        """Publish an optimistic device state (volume/mute) to all entities.
 
         Uses a copy of the coordinator data; the next poll replaces it with the TV's state.
         """
@@ -810,8 +810,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
 
     async def async_turn_off(self) -> None:
         """Put the TV into standby (discrete power-off key)."""
-        if await self.coordinator.async_power_off():
-            self._set_optimistic(ha_state=MediaPlayerState.OFF)
+        await self.coordinator.async_power_off()
 
     async def async_turn_on(self) -> None:
         """Wake the TV: Wake-on-LAN, then the discrete power-on key once the TV answers.
