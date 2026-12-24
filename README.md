@@ -25,6 +25,7 @@ The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, t
 - **Umlauts** in programme titles and channel names are matched (e.g. "Ungelöst" ↔ "ungeloest").
 - **Image cache**: channel logos and programme pictures are kept on disk and fetched online only when missing; the options menu can clear them or turn the cache off.
 - **Volume through an external amplifier** (HDMI ARC/CEC): volume up/down and mute reach the amplifier through the TV, and the volume slider through the amplifier's own media player.
+- **Choosing the sound output**: a select entity switches the TV's sound between its own speakers and the amplifier, which stays on (see [Choosing the sound output](#choosing-the-sound-output)).
 - **Switching on over WLAN**: Wake-on-LAN reaches a TV on WLAN too, and the power-on key waits until the TV answers (see [Switching on from standby](#switching-on-from-standby)).
 - **Drop-down lists of channels** for dashboards: one select entity per favourites list and per full channel list, filled also while the TV is off (see [Choosing channels from a list](#choosing-channels-from-a-list)).
 - **Finding the TV on the network**: Home Assistant discovers the TV by DHCP and follows its new IP address; it can also be added by host name (see [Finding the TV on the network](#finding-the-tv-on-the-network)).
@@ -117,6 +118,9 @@ Tested on a Loewe Connect 32; other models may react differently.
 
 ### Channel lists (select)
 - One select entity per channel list of the TV: **Favourites …** for each favourites list, **All channels …** for each full list (disabled by default). Choosing a channel switches the TV to it, also from standby; the select shows the channel being watched (see [Choosing channels from a list](#choosing-channels-from-a-list))
+
+### Sound output (select)
+- For a TV with an amplifier over HDMI (ARC/CEC): shows whether the sound plays on the TV speakers or on the amplifier, and switches between them (see [Choosing the sound output](#choosing-the-sound-output))
 
 ### Sensors
 - **Current Service**: the channel name, or the input name (e.g. HDMI 1)
@@ -396,6 +400,38 @@ The integration reads at every poll whether the TV plays through its own speaker
 - The Volume Up / Down and Mute buttons and `remote.send_command` send the TV keys, which reach the amplifier too.
 
 With the TV's own speakers, volume works on the TV as before.
+
+#### Choosing the sound output
+Once the TV lists an amplifier, it gets the select entity **Sound output** (e.g. `select.lounge_tv_sound_output`). Choosing an option moves the sound there; the amplifier stays on. The options are the same values as in the `sound_output` attribute:
+
+| Option | Shown as | Sound plays on |
+|---|---|---|
+| `tv` | TV speakers | the TV's own speakers |
+| the amplifier's name, e.g. `AVR-X4000` | the same name | the amplifier |
+
+An output chosen in the TV's own menu shows with the next poll.
+
+- **Unavailable** means that there is nothing to choose: the TV is off, or it lists no amplifier. Home Assistant skips an action on an unavailable entity without an error, so an automation can only switch the sound while the TV is on.
+- **An error** means that the TV did not switch. Loewe does not document this setting, so the integration reads it back after each change. It is tested on a Loewe Connect 32; other models or software versions may reject it, and the sound then stays where it was.
+
+For example, to play the sound on the TV speakers in the evening:
+
+```yaml
+alias: TV speakers in the evening
+triggers:
+  - trigger: time
+    at: "22:00:00"
+conditions:
+  - condition: state
+    entity_id: remote.lounge_tv
+    state: "on"
+actions:
+  - action: select.select_option
+    target:
+      entity_id: select.lounge_tv_sound_output
+    data:
+      option: tv
+```
 
 ---
 

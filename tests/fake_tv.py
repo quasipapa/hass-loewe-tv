@@ -28,6 +28,32 @@ def _answer(action: str, body: str) -> str:
     )
 
 
+def settings_answer(sound_via_cec: str, cec_entries: list[str]) -> str:
+    """The GetSettings answer of a Loewe Connect 32 with these CEC sound outputs, as it sends it."""
+    entries = "".join(f"<m:V>{entry}</m:V>" for entry in cec_entries)
+    return (
+        '<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/">'
+        "<SOAP-ENV:Header/><SOAP-ENV:Body>"
+        '<m:GetSettingsResponse xmlns:m="urn:loewe.de:RemoteTV:Tablet">'
+        "<m:fcid>1</m:fcid><m:ClientId>LRemoteClient-0-1</m:ClientId>"
+        "<m:WolEnable>0</m:WolEnable><m:NetworkHostName>Loewe Connect 32</m:NetworkHostName>"
+        "<m:TvServiceAudioIndex>3</m:TvServiceAudioIndex>"
+        "<m:SoundComponentPlaybackVia>6</m:SoundComponentPlaybackVia>"
+        "<m:SoundVia>0</m:SoundVia>"
+        f"<m:SoundViaCec>{sound_via_cec}</m:SoundViaCec>"
+        "<m:SoundComponentPlaybackViaVec><m:V>0</m:V><m:V>10</m:V><m:V>2</m:V><m:V>6</m:V>"
+        "</m:SoundComponentPlaybackViaVec>"
+        "<m:SoundViaVec></m:SoundViaVec>"
+        f"<m:SoundViaCecVec>{entries}</m:SoundViaCecVec>"
+        "</m:GetSettingsResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>"
+    )
+
+
+def _setting(body: str) -> tuple[str, str]:
+    """Name and value in a SetSetting request."""
+    return re.search(r"Name>([^<]*)<", body)[1], re.search(r"Value>([^<]*)<", body)[1]
+
+
 class FakeTV:
     """Answers SOAP actions; change its attributes to change what the TV does."""
 
@@ -47,6 +73,13 @@ class FakeTV:
         # The power-off key: "standby", "silent" (answers the key, then nothing more) or
         # "unanswered" (doesn't answer the key and stays on)
         self.on_power_off = "standby"
+        self.sound_outputs: list[str] = []  # as in SoundViaCecVec, e.g. ["#3002", "AVR-X4000"]
+        self.sound_output = 0  # the index of the active one
+        # Asked for another sound output: "switches", "rejects" or "ignores" (says OK, but doesn't switch)
+        self.on_sound_output = "switches"
+        self.sound_output_delay = 0  # reads that still get the old output after a switch
+        self._sound_output_before = 0
+        self._sound_output_reads = 0  # reads left that get it
         self.boot_checks = 0  # status checks it leaves unanswered after it was switched on
         self._booting = 0
         self.requests: list[tuple[str, str]] = []
@@ -80,7 +113,28 @@ class FakeTV:
             return _answer(action, "")
         if action == "InjectRCKey":
             return self._key(body)
+        if action == "GetSettings" and self.sound_outputs:
+            return self._settings()
+        if action == "SetSetting":
+            return self._set_setting(body)
         return _answer(action, self.bodies.get(action, "<Value>0</Value>"))
+
+    def _settings(self) -> str:
+        output = self.sound_output
+        if self._sound_output_reads:
+            self._sound_output_reads -= 1
+            output = self._sound_output_before
+        # The SOAP client hands the coordinator answers without the "m:" prefix
+        return settings_answer(str(output), self.sound_outputs).replace("<m:", "<").replace("</m:", "</")
+
+    def _set_setting(self, body: str) -> str:
+        name, value = _setting(body)
+        if name != "SoundViaCec" or self.on_sound_output == "rejects":
+            return _answer("SetSetting", "<Result>ERROR</Result>")
+        if self.on_sound_output == "switches":
+            self._sound_output_before, self.sound_output = self.sound_output, int(value)
+            self._sound_output_reads = self.sound_output_delay
+        return _answer("SetSetting", "<Result>OK</Result>")
 
     def _switch_on(self) -> None:
         if self.power == "idle":
@@ -119,3 +173,7 @@ class FakeTV:
     def zaps(self) -> list[str]:
         """The locators the TV was asked to switch to."""
         return [re.search(r"Locator>([^<]*)<", body)[1] for action, body in self.requests if action == "ZapToMedia"]
+
+    def settings_written(self) -> list[tuple[str, str]]:
+        """Name and value of the settings the TV was asked to change."""
+        return [_setting(body) for action, body in self.requests if action == "SetSetting"]
