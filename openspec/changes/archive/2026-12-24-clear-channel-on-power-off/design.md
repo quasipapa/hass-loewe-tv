@@ -82,3 +82,17 @@ This situation could arise before, when a poll found the TV unreachable while th
 - [The TV is switched off from Home Assistant, switched on again with its own remote, and then loses the network, all within 45 s] → it is shown as off until it answers again. Rare, and it corrects itself.
 - [A user action such as a volume key triggers a poll in the first seconds after the power-off, and the TV still says it is on] → the entities show on until the next poll, at most about 20 s if that one has to run into a timeout. The manual checks record what the TV answers in these seconds.
 - [Tests set `RECONNECT_GRACE` to 0 by default, which hides this bug] → the tests for this change set it to 45.
+
+## Result of the manual checks
+
+The maintainer ran the manual checks on a Loewe Connect 32 with Home Assistant 2026.12.3 on 2026-12-24 and reported that everything works. The debug log of the session adds:
+
+| Switched off with | Answer to `GetCurrentStatus` |
+| --- | --- |
+| Home Assistant, four times (11 to 47 s after a power-on) | once standby (`idle`) after 10 s; three times HTTP 500 "returned no envelope" after 11 s |
+| the TV's own remote | standby, then HTTP 500 in the poll 11 s later |
+
+- The TV can report standby before it stops answering, unlike in the logs of 2026-12-13 above.
+- The HTTP 500 also comes after the TV's own remote, as decision 2 suspected.
+- What the TV answers in the first seconds after the key is still not known: the log has no poll in that time.
+- Switched off with its own remote less than 25 s after a power-on from Home Assistant, the TV reported standby and was then shown as on again for 38 s, because `POWER_ON_GRACE` was still running. This change does not cover the TV's own remote; ending the grace period once the TV has reported on and then standby would be a change of its own.
