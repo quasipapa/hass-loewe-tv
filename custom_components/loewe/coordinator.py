@@ -183,7 +183,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._event_expires = 0.0
         self._channel_changed_at = 0.0
         self._last_on_at = 0.0
-        self._power_on_at = 0.0
+        self._power_on_at = float("-inf")
         self._power_off_at = float("-inf")  # the TV last accepted the power-off key
         self._wake_task: Optional[asyncio.Task] = None
         self.artwork: Optional[str] = None
@@ -612,7 +612,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _show_switched_off(self) -> None:
         """Show the TV as off in every entity at once, now that it has accepted the power-off key."""
         self._power_off_at = time.monotonic()
-        self._power_on_at = 0.0  # not answering no longer means that it is starting up
+        self._power_on_at = float("-inf")  # not answering no longer means that it is starting up
         self._clear_now_playing()
         data = self.data or {}
         device = {**(data.get("device") or {}), "ha_state": MediaPlayerState.OFF, "sound_output": None}

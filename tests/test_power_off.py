@@ -26,6 +26,7 @@ SERVICE = "sensor.loewe_tv_current_service"
 RECORDINGS = "sensor.loewe_tv_scheduled_recordings"
 
 ARTE = "11. arte HD"
+UPTIME = 3600
 
 
 def _event(name: str) -> str:
@@ -48,8 +49,13 @@ def reconnect_grace(monkeypatch, fake_tv):
 
 @pytest.fixture
 def clock(monkeypatch):
-    """Moves the coordinator's clock forward: clock(20) is 20 seconds later."""
+    """Moves the coordinator's clock forward: clock(20) is 20 seconds later.
+
+    time.monotonic starts at UPTIME, not at the time since this computer was started,
+    which is only a minute or two in CI.
+    """
     offset = 0.0
+    start = time.monotonic()
 
     def forward(seconds: float) -> None:
         nonlocal offset
@@ -58,7 +64,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(
         coordinator_module,
         "time",
-        SimpleNamespace(time=lambda: time.time() + offset, monotonic=lambda: time.monotonic() + offset),
+        SimpleNamespace(time=lambda: time.time() + offset, monotonic=lambda: UPTIME + time.monotonic() - start + offset),
     )
     return forward
 
@@ -358,6 +364,16 @@ async def test_switched_off_shortly_after_switching_on(hass, fake_tv, watching, 
         clock(10)
         await _poll(hass, watching)
         _assert_off(hass)
+
+
+async def test_switched_off_shortly_after_the_host_started(hass, fake_tv, watching, clock):
+    """time.monotonic is still low then: a power-on that never was must not seem recent."""
+    clock(10 - UPTIME)
+    fake_tv.on_power_off = "silent"
+    await _player_off(hass)
+    clock(10)
+    await _poll(hass, watching)
+    _assert_off(hass)
 
 
 async def test_tv_still_on_for_a_moment_is_off_with_the_first_unanswered_poll(
