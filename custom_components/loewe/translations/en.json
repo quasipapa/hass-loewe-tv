@@ -53,12 +53,28 @@
       "artwork_cleared": "The programme pictures were deleted. Titles are looked up again when next shown."
     }
   },
+  "entity": {
+    "select": {
+      "sound_output": {
+        "name": "Sound output",
+        "state": {
+          "tv": "TV speakers"
+        }
+      }
+    }
+  },
   "exceptions": {
     "tv_is_off": {
       "message": "The Loewe TV is off and does not answer. Switch it on to change the channel."
     },
     "channel_not_switched": {
       "message": "The Loewe TV did not switch to {channel}."
+    },
+    "sound_output_not_selected": {
+      "message": "The Loewe TV did not switch the sound to {output}."
+    },
+    "tv_speakers_not_selected": {
+      "message": "The Loewe TV did not switch the sound to the TV speakers."
     }
   }
 }
