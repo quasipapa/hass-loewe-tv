@@ -14,7 +14,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 ## 3. Checks
 
 - [x] 3.1 Run `python -m pytest -q` and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; both pass.
-- [ ] 3.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived:
+- [x] 3.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived:
   - Channel list open, `down` with `hold_secs: 1`: six entries (spec "Cursor moves on while held").
   - `vol_down` with `hold_secs: 1` with the TV speakers and with the amplifier (spec "Volume moves on while held").
   - `down` with `hold_secs: 10` in a long channel list: moves about 51 entries, stops by itself, the next single key works (spec "Longest hold ends"). If fewer events arrive, lower the limit.

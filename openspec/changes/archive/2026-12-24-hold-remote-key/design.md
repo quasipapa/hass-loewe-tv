@@ -79,3 +79,7 @@ Not part of this change, but #36 depends on it: a card sends short holds (for ex
 - [Volume jumps on a loud amplifier] → 5 steps per second and 10 s at most; the README states the number of steps and suggests trying a short hold first.
 - [Other Loewe models may ignore `repeat`] → then a held key is presumably a single press, as today. Only the Connect 32 can be checked; the README names the tested model.
 - [Automations that pass `hold_secs` today get different behaviour] → intended; mentioned in the release notes.
+
+## Result of the manual checks
+
+The maintainer ran the manual checks on a Loewe Connect 32 (SL320F, software 5.4.6.0) on 2026-12-24 and found nothing unusual. The rate of 5 `repeat` events per second and the 10-second limit stay as decided. No durations were recorded.
