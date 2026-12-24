@@ -5,7 +5,8 @@ schema: spec-driven
 context: |
   Home Assistant custom integration (domain "loewe") for Loewe TVs, controlled
   over the TV's SOAP Remote API on the local network (port 905). Distributed
-  through HACS. Fork of gadgetbazza/hass-loewetv-remoteapi: behaviour that the
+  through HACS. Started as a fork of
+  gadgetbazza/hass-loewetv-remoteapi: behaviour that the
   original integration already had is specified only when a change touches it.
   Write all artifacts in English.
   Python, Home Assistant APIs only; the integration declares no extra

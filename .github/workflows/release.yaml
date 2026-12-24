@@ -61,13 +61,13 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          name: "Loewe TV Remote API (Fork) ${{ env.VERSION }}"
+          name: "Loewe TV ${{ env.VERSION }}"
           body: |
             🆕 **Version:** ${{ env.VERSION }}
 
             This release was automatically generated for HACS.
 
-            Fork of [gadgetbazza/hass-loewetv-remoteapi](https://github.com/gadgetbazza/hass-loewetv-remoteapi); see the README's "About this fork".
+            Based on the original integration by Barry, [gadgetbazza/hass-loewetv-remoteapi](https://github.com/gadgetbazza/hass-loewetv-remoteapi); see the README's "About this project".
 
             **Changelog:**
             ${{ steps.changelog.outputs.changelog }}

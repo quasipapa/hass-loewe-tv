@@ -1,6 +1,6 @@
-# AGENTS.md — Loewe TV Remote API (Fork)
+# AGENTS.md — Loewe TV
 
-Home Assistant custom integration (`custom_components/loewe`) for Loewe TVs over the TV's SOAP Remote API, installed through HACS. This repository is a fork of [gadgetbazza/hass-loewetv-remoteapi](https://github.com/gadgetbazza/hass-loewetv-remoteapi); the README's "About this fork" says what the fork adds.
+Home Assistant custom integration (`custom_components/loewe`) for Loewe TVs over the TV's SOAP Remote API, installed through HACS. This repository started as a fork of [gadgetbazza/hass-loewetv-remoteapi](https://github.com/gadgetbazza/hass-loewetv-remoteapi) and is now a project of its own; the README's "About this project" credits the original and says what was added.
 
 English everywhere: code, comments, commits, pull requests, specs and documentation. German appears only as real data from the TV (programme titles, channel names) in tests and examples.
 
@@ -33,7 +33,7 @@ Each rule lives in one place and everything else links to it:
 - Tests first: a failing test, then the fix. Tests stay offline (`aioclient_mock`); a test module names the spec it verifies in its docstring.
 - Run the full suite before calling work done: `pip install -r requirements_test.txt`, then `python -m pytest -q`.
 - CI has no TV. Behaviour that needs one is checked on a real Loewe TV by the maintainer and listed under "Manual checks" in the pull request.
-- Licence notices: a file changed in this fork carries a `# Modified in <year> by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): <what>.` line at the top (extend it when changing the file again); a new file starts with `# Copyright <year> quasipapa` and `# SPDX-License-Identifier: Apache-2.0`.
+- Licence notices: a file from the original integration that was changed here carries a `# Modified in <year> by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): <what>.` line at the top (extend it when changing the file again); a new file starts with `# Copyright <year> quasipapa` and `# SPDX-License-Identifier: Apache-2.0`.
 - Keep the repository public-safe: no IP addresses, host names, tokens or other details of anyone's home or Home Assistant set-up. Logs and diagnostics from a real Home Assistant go into `logs/`, which git ignores.
 
 ## Git and releases
@@ -41,7 +41,7 @@ Each rule lives in one place and everything else links to it:
 - One branch per OpenSpec change (`<kind>/<change-name>`, e.g. `feat/add-sleep-timer`), one pull request into `main`. The maintainer merges once the checks are green; history on `main` is only added to.
 - `main` is protected on GitHub, for admins too: every change, a version bump included, reaches it through a pull request whose required checks (`pytest`, `hassfest`, `openspec`, `validate-hacs`) are green. Renaming one of these jobs in `.github/workflows/` needs the same rename in the branch protection, or pull requests wait for a check that never comes.
 - Pull requests answer the questions in `.github/pull_request_template.md`.
-- Upstream: contributions back to gadgetbazza are the maintainer's decision; open no upstream pull request unasked.
+- Original integration (git remote `upstream`): contributions back to gadgetbazza are the maintainer's decision; open no upstream pull request unasked.
 - Release: raise `version` in `custom_components/loewe/manifest.json`, merge, then push the tag `v<version>`. The release workflow runs the tests and validation and publishes the GitHub release that HACS installs.
 
 ## Definition of done
