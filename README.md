@@ -1,24 +1,24 @@
 # Loewe TV (Home Assistant Integration)
 
-[![GitHub Release](https://img.shields.io/github/v/release/quasipapa/hass-loewetv-remoteapi?style=flat-square)](https://github.com/quasipapa/hass-loewetv-remoteapi/releases)
-[![License](https://img.shields.io/github/license/quasipapa/hass-loewetv-remoteapi?style=flat-square)](LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/quasipapa/hass-loewe-tv?style=flat-square)](https://github.com/quasipapa/hass-loewe-tv/releases)
+[![License](https://img.shields.io/github/license/quasipapa/hass-loewe-tv?style=flat-square)](LICENSE)
 [![Marketplace Custom](https://img.shields.io/badge/Marketplace-Custom-blue.svg?style=flat-square)](#marketplace-recommended)
 [![Maintainer](https://img.shields.io/badge/maintainer-quasipapa-blue.svg?style=flat-square)](https://github.com/quasipapa)
-[![Last Commit](https://img.shields.io/github/last-commit/quasipapa/hass-loewetv-remoteapi/main?style=flat-square)](https://github.com/quasipapa/hass-loewetv-remoteapi/commits/main)
-[![Tests](https://img.shields.io/github/actions/workflow/status/quasipapa/hass-loewetv-remoteapi/tests.yaml?branch=main&label=tests&style=flat-square)](https://github.com/quasipapa/hass-loewetv-remoteapi/actions/workflows/tests.yaml)
+[![Last Commit](https://img.shields.io/github/last-commit/quasipapa/hass-loewe-tv/main?style=flat-square)](https://github.com/quasipapa/hass-loewe-tv/commits/main)
+[![Tests](https://img.shields.io/github/actions/workflow/status/quasipapa/hass-loewe-tv/tests.yaml?branch=main&label=tests&style=flat-square)](https://github.com/quasipapa/hass-loewe-tv/actions/workflows/tests.yaml)
 
-[![Open this integration on My Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=quasipapa&repository=hass-loewetv-remoteapi&category=integration)
+[![Open this integration on My Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=quasipapa&repository=hass-loewe-tv&category=integration)
 
 Custom integration for **Loewe Bild / SL420-era TVs** using the Loewe Remote API (SOAP over HTTP).
 
-> **This is a fork** of [gadgetbazza/hass-loewetv-remoteapi](https://github.com/gadgetbazza/hass-loewetv-remoteapi). It is not an official Loewe product, and it is not affiliated with or endorsed by Loewe Technology GmbH.
+> **Based on the original integration by Barry (gadgetbazza)**, [gadgetbazza/hass-loewetv-remoteapi](https://github.com/gadgetbazza/hass-loewetv-remoteapi). This is not an official Loewe product, and it is not affiliated with or endorsed by Loewe Technology GmbH.
 
-## About this fork
+## About this project
 
 ### Thanks to Barry
-The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, the media player, the remote, the sensors, the guide and the recording timers all come from his project. Thank you, Barry, for working all of that out and for publishing it under an open licence. This fork only adds to it.
+The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, the media player, the remote, the sensors, the guide and the recording timers all come from his project. Thank you, Barry, for working all of that out and for publishing it under an open licence. This project started as a fork of his and builds on it. You can [support Barry](#about-the-original-integration) with a coffee.
 
-### What this fork changes
+### What this project adds
 - **TVs with more than one channel list** (e.g. DVB-T and satellite): the current programme is shown for every list, and the media browser shows Favourites, All channels and the Guide per list.
 - **Programme artwork without an account**: TVmaze, with TMDB optional.
 - **Pictures in the media browser**: channel logos in the channel lists and favourites, programme pictures in the Guide, logos fitted to the browser's tiles.
@@ -29,14 +29,14 @@ The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, t
 - **Drop-down lists of channels** for dashboards: one select entity per favourites list and per full channel list, filled also while the TV is off (see [Choosing channels from a list](#choosing-channels-from-a-list)).
 - **Finding the TV on the network**: Home Assistant discovers the TV by DHCP and follows its new IP address; it can also be added by host name (see [Finding the TV on the network](#finding-the-tv-on-the-network)).
 
-### How this fork was made
-The changes in this fork were written with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant, and reviewed and tested on a real Loewe TV.
+### How the additions were made
+The additions to Barry's integration were written with the help of [Claude Code](https://claude.com/claude-code), Anthropic's AI coding assistant, and reviewed and tested on a real Loewe TV.
 
 ### Licence
-Like the original, this fork is licensed under the [Apache License 2.0](LICENSE). Files changed in this fork say so at the top; files added by it carry their own copyright line. External sources the integration uses are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Like the original, this project is licensed under the [Apache License 2.0](LICENSE). Files from the original that were changed here say so at the top; files added here carry their own copyright line. External sources the integration uses are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ### Development
-How this fork is developed (specs with [OpenSpec](https://github.com/Fission-AI/OpenSpec), tests, pull requests, releases): [AGENTS.md](AGENTS.md). Security issues: [SECURITY.md](SECURITY.md).
+How this project is developed (specs with [OpenSpec](https://github.com/Fission-AI/OpenSpec), tests, pull requests, releases): [AGENTS.md](AGENTS.md). Security issues: [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -269,39 +269,39 @@ For Home Assistant 2026.11 or newer, where the built-in [Marketplace](https://ww
 
 1. Press the button and confirm adding the custom repository:
 
-   [![Open this integration on My Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=quasipapa&repository=hass-loewetv-remoteapi&category=integration)
+   [![Open this integration on My Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=quasipapa&repository=hass-loewe-tv&category=integration)
 
-   Or by hand: open **Settings → Marketplace**, select **Add from link**, enter `https://github.com/quasipapa/hass-loewetv-remoteapi` under **GitHub link**, select **Add** and open the repository from the list.
+   Or by hand: open **Settings → Marketplace**, select **Add from link**, enter `https://github.com/quasipapa/hass-loewe-tv` under **GitHub link**, select **Add** and open the repository from the list.
 
    The Marketplace asks you to connect a GitHub account if you haven't yet; it needs one for custom repositories.
 2. Switch the TV on (not in standby): the set-up needs it.
 3. Select **Install**, and **Install** again in the dialog.
-4. The set-up opens by itself, usually without a restart: enter the IP address or host name of your TV and press **Submit** (see [Configuration](#configuration)). If you closed it, add the integration via **Settings → Devices & services → Add integration → Loewe TV Remote API**.
+4. The set-up opens by itself, usually without a restart: enter the IP address or host name of your TV and press **Submit** (see [Configuration](#configuration)). If you closed it, add the integration via **Settings → Devices & services → Add integration → Loewe TV**.
 
 Updates appear under **Settings → Updates** and need a restart of Home Assistant.
 
 **Already installed through HACS?** Home Assistant moves it to the Marketplace by itself when it is updated to 2026.11 or newer; your TV stays set up.
 
-**Already using the original integration?** Both install the same `loewe` integration, so only one of them can be installed. The Marketplace uninstalls an integration only together with its set-up: on the original's page, open the three dots menu, select **Uninstall** and then **Delete and uninstall**, which also deletes the TV's device and entities. Restart Home Assistant, then install this fork and set the TV up again.
+**Already using the original integration?** Both install the same `loewe` integration, so only one of them can be installed. The Marketplace uninstalls an integration only together with its set-up: on the original's page, open the three dots menu, select **Uninstall** and then **Delete and uninstall**, which also deletes the TV's device and entities. Restart Home Assistant, then install this integration and set the TV up again.
 
 ### HACS (Home Assistant before 2026.11)
 1. Open **HACS → Integrations → Custom Repositories**.
 2. Add:  
    ```
-   https://github.com/quasipapa/hass-loewetv-remoteapi
+   https://github.com/quasipapa/hass-loewe-tv
    ```
    with type **Integration**.
-3. Go back to **HACS → Integration**, search for **Loewe TV Remote API (Fork)**, click the three dots and choose download.
+3. Go back to **HACS → Integration**, search for **Loewe TV**, click the three dots and choose download.
 
-   Already using the original integration? Remove it in HACS first (your Loewe TV set-up in Home Assistant is kept), then add this fork and download it. Both install the same `loewe` integration, so only one of them can be in HACS.
+   Already using the original integration? Remove it in HACS first (your Loewe TV set-up in Home Assistant is kept), then add this repository and download it. Both install the same `loewe` integration, so only one of them can be in HACS.
 4. Restart Home Assistant.
-5. Home Assistant usually finds the TV by itself: it then appears under **Settings → Devices & Services → Discovered**; press **Add**, switch the TV on and press **Submit** (see [Finding the TV on the network](#finding-the-tv-on-the-network)). Otherwise add the integration via **Settings → Devices & Services → Add Integration → Loewe TV Remote API**.
+5. Home Assistant usually finds the TV by itself: it then appears under **Settings → Devices & Services → Discovered**; press **Add**, switch the TV on and press **Submit** (see [Finding the TV on the network](#finding-the-tv-on-the-network)). Otherwise add the integration via **Settings → Devices & Services → Add Integration → Loewe TV**.
 6. If you added it by hand: enter the IP address or host name of your TV and press **Submit**.  (The TV must be switched on, not in standby, during this step; see [Configuration](#configuration).)
 
 ### Manual Installation
 1. Copy `custom_components/loewe` into your Home Assistant `config/custom_components/` folder.
 2. Restart Home Assistant.
-3. Add the integration via **Settings → Devices & Services → Add Integration → Loewe TV Remote API**.
+3. Add the integration via **Settings → Devices & Services → Add Integration → Loewe TV**.
 4. Enter the IP address or host name of your TV and press **Submit**.  (The TV must be switched on, not in standby, during this step; see [Configuration](#configuration).)
 
 ---
@@ -487,7 +487,7 @@ MAC addresses (the TV's and Home Assistant's) and the pairing identifiers `Clien
 ---
 
 ## Support
-- Problems with this fork: please report them in [this fork's issues](https://github.com/quasipapa/hass-loewetv-remoteapi/issues).
+- Problems with this integration: please report them in [this project's issues](https://github.com/quasipapa/hass-loewe-tv/issues).
 - Problems that also occur with the original integration: please report them to [gadgetbazza/hass-loewetv-remoteapi](https://github.com/gadgetbazza/hass-loewetv-remoteapi/issues).
 - Contributions welcome!
 

@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately through GitHub: **Security → Report a vulnerability** in [this repository](https://github.com/quasipapa/hass-loewetv-remoteapi/security/advisories/new). Please do not open a public issue for them.
+Report vulnerabilities privately through GitHub: **Security → Report a vulnerability** in [this repository](https://github.com/quasipapa/hass-loewe-tv/security/advisories/new). Please do not open a public issue for them.
 
 Include the integration version, the Home Assistant version and the steps to reproduce. Leave out details of your own network and Home Assistant set-up that are not needed to reproduce the problem.
 
