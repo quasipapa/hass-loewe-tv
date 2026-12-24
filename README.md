@@ -59,7 +59,7 @@ How this project is developed (specs with [OpenSpec](https://github.com/Fission-
 - Exposes a full `remote` entity
 - Supports RC key injection (numeric codes or symbolic names)
 - On/off follows the TV; `remote.turn_on` / `turn_off` wake the TV and put it into standby
-- `num_repeats` and `delay_secs` are supported; `hold_secs` is not (the TV treats a held key as a single press)
+- `num_repeats`, `delay_secs` and `hold_secs` are supported (see [Holding a key](#holding-a-key))
 
 Key names for `remote.send_command` (case-insensitive), or any numeric l2700 key code:
 
@@ -84,6 +84,25 @@ target:
 data:
   command: [channel_up, info]
 ```
+
+#### Holding a key
+With `hold_secs` greater than 0, `remote.send_command` holds the key down, so that the volume or the cursor keeps moving:
+
+```yaml
+action: remote.send_command
+target:
+  entity_id: remote.lounge_tv
+data:
+  command: vol_down
+  hold_secs: 1
+```
+
+- **Steps:** the TV gets the key press plus five `repeat` events per second of `hold_secs` (at least one). On the cursor and volume keys the press and each `repeat` are one step, so `hold_secs: 1` moves six steps. Try a short hold first, above all with `vol_up`. An amplifier's display may show fewer steps.
+- **Limit:** a key is held for 10 seconds at most. A longer `hold_secs` is shortened, with a warning in the log.
+- **Several presses:** with `num_repeats` or several keys, every press is held; `delay_secs` is the pause between two presses.
+- **Other keys:** every key can be held; what it does then is up to the TV.
+
+Tested on a Loewe Connect 32; other models may react differently.
 
 ### Buttons
 - Optional button entities (disabled by default) for:

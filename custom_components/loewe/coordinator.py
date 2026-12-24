@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -559,20 +559,24 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.recording_channel = self.recording_artwork = None
         self.recording_paused = False
 
-    async def async_inject_rc_key(self, value: int, alphabet: str = RC_ALPHABET) -> bool:
-        """Inject a remote control key press/release sequence.
+    async def async_inject_rc_key(
+        self, value: int, alphabet: str = RC_ALPHABET, repeat: int = 0
+    ) -> bool:
+        """Send a remote control key to the TV, as a single press or held down.
 
         `alphabet` is "l2700" for the remote's keys, "l2700-hdr" for the
-        recorder and player keys. Holding a key is not possible: on the TV
-        tested, a press and a later release still count as a single key press.
+        recorder and player keys. With `repeat` greater than 0 the key is held:
+        the TV gets that many repeat events between press and release, and on
+        the volume and cursor keys each one counts as a further step. The whole
+        sequence is one request, so the release can't get lost separately.
         """
-        _LOGGER.debug("Sending RC key %s (%s)", value, alphabet)
-        extra = (
-            "<ltv:InputEventSequence>"
-            f'<ltv:RCKeyEvent alphabet="{alphabet}" value="{value}" mode="press"/>'
-            f'<ltv:RCKeyEvent alphabet="{alphabet}" value="{value}" mode="release"/>'
-            "</ltv:InputEventSequence>"
+        _LOGGER.debug("Sending RC key %s (%s), %s repeat events", value, alphabet, repeat)
+        held = ["delayed", *["repeat"] * repeat] if repeat > 0 else []
+        events = "".join(
+            f'<ltv:RCKeyEvent alphabet="{alphabet}" value="{value}" mode="{mode}"/>'
+            for mode in ("press", *held, "release")
         )
+        extra = f"<ltv:InputEventSequence>{events}</ltv:InputEventSequence>"
         resp = await self._safe_request("InjectRCKey", extra_xml=extra)
         success = bool(resp)
         _LOGGER.debug("InjectRCKey %s", "succeeded" if success else "failed")

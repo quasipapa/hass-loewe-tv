@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log, Wake-on-LAN to the LAN and WLAN addresses, select platform.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log, Wake-on-LAN to the LAN and WLAN addresses, select platform, rate and limit of held keys.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Constants for Loewe TV integration."""
 
@@ -117,6 +117,12 @@ LOEWE_HDR_ALIASES: dict[str, str] = {
     "fastforward": "fast_forward",
     "rec": "record",
 }
+
+# A held key (hold_secs of remote.send_command): repeat events per second, each
+# one step on the volume and cursor keys, and the longest hold sent, because a
+# hold is one request that can't be cancelled
+HOLD_REPEATS_PER_SECOND = 5
+MAX_HOLD_SECS = 10
 
 
 def rc_code(name: str) -> int | None:
