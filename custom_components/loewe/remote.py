@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN, held keys (hold_secs).
 # Licensed under the Apache License 2.0; see LICENSE.
 """Remote platform for Loewe TV (to send RC keys)."""
 
@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import rc_key
+from .const import HOLD_REPEATS_PER_SECOND, MAX_HOLD_SECS, rc_key
 from .coordinator import LoeweConfigEntry, LoeweTVCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,11 +61,21 @@ class LoeweTVRemote(CoordinatorEntity[LoeweTVCoordinator], RemoteEntity):
         """Send RC keys by name or alias (see LOEWE_RC_CODES / LOEWE_RC_ALIASES and
         the recorder keys LOEWE_HDR_CODES / LOEWE_HDR_ALIASES) or numeric l2700 code.
 
-        Honours num_repeats and delay_secs (between key presses). hold_secs is
-        ignored: the TV treats a held key as a single press.
+        Honours num_repeats, delay_secs (between key presses) and hold_secs,
+        which holds every press: it sets the number of repeat events the TV
+        gets, not how long this action takes.
         """
         num_repeats: int = kwargs.get("num_repeats", 1)
         delay_secs: float = kwargs.get("delay_secs", 0.5)
+        hold_secs: float = kwargs.get("hold_secs", 0)
+
+        if hold_secs > MAX_HOLD_SECS:
+            _LOGGER.warning(
+                "A key is held for %s seconds at most; hold_secs %s is shortened", MAX_HOLD_SECS, hold_secs
+            )
+            hold_secs = MAX_HOLD_SECS
+        # At least one repeat event: without one it would be a single press
+        repeat = max(1, round(hold_secs * HOLD_REPEATS_PER_SECOND)) if hold_secs > 0 else 0
 
         keys: list[tuple[str, tuple[str, int]]] = []
         for cmd in [command] if isinstance(command, str) else command:
@@ -80,4 +90,4 @@ class LoeweTVRemote(CoordinatorEntity[LoeweTVCoordinator], RemoteEntity):
             if index and delay_secs:
                 await asyncio.sleep(delay_secs)
             _LOGGER.debug("LoeweTV: Sending RC key %s/%s (%s)", alphabet, code, cmd)
-            await self.coordinator.async_inject_rc_key(code, alphabet)
+            await self.coordinator.async_inject_rc_key(code, alphabet, repeat)
