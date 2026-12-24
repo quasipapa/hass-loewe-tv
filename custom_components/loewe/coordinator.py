@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -53,8 +53,9 @@ _LOGGER = logging.getLogger(__name__)
 # Waking from standby, the TV drops off the network for ~30 s while it boots
 # (picture already on). Within POWER_ON_GRACE of the power-on key, a lost
 # connection means it is booting and it is reported on; a TV that was just on
-# keeps its state through a drop of up to RECONNECT_GRACE. Switched off
-# normally, it stays reachable and reports standby, so "off" is still immediate.
+# keeps its state through a drop of up to RECONNECT_GRACE. A TV that is switched
+# off can stop answering too, within about 20 s and without ever reporting
+# standby, so there is no such grace for as long after a power-off from here.
 RECONNECT_GRACE = 45
 POWER_ON_GRACE = 60
 
@@ -183,6 +184,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._channel_changed_at = 0.0
         self._last_on_at = 0.0
         self._power_on_at = 0.0
+        self._power_off_at = float("-inf")  # the TV last accepted the power-off key
         self._wake_task: Optional[asyncio.Task] = None
         self.artwork: Optional[str] = None
         # Recording timers (None until read; kept while the TV is unreachable)
@@ -210,6 +212,26 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ---------------------- Polling ----------------------
 
     async def _async_update_data(self) -> dict[str, Any]:
+        """Poll the TV, unless it is switched off meanwhile: then the poll says nothing
+        about the TV any more, whether it succeeds or fails, and the off state stays."""
+        started = time.monotonic()
+        try:
+            data = await self._async_poll(started)
+        except Exception:
+            if not self._switched_off_since(started):
+                raise
+        else:
+            if not self._switched_off_since(started):
+                return data
+        _LOGGER.debug("Loewe TV was switched off during the poll; discarding its result")
+        self._clear_now_playing()
+        return self.data
+
+    def _switched_off_since(self, moment: float) -> bool:
+        """The TV has accepted a power-off key after `moment` (time.monotonic)."""
+        return self._power_off_at > moment
+
+    async def _async_poll(self, started: float) -> dict[str, Any]:
         """Poll TV for current state and cache derived values."""
         _LOGGER.debug(
             "Polling Loewe TV (ClientId=%s, FCID=%s, UUID=%s)",
@@ -228,7 +250,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("Loewe TV not answering after power-on; reporting it on while it boots")
                 device = {**(self.data.get("device") or {}), "ha_state": MediaPlayerState.ON}
                 return {**self.data, "device": device}
-            if time.monotonic() - self._last_on_at < RECONNECT_GRACE:
+            if (
+                time.monotonic() - self._last_on_at < RECONNECT_GRACE
+                and time.monotonic() - self._power_off_at >= RECONNECT_GRACE
+            ):
                 _LOGGER.debug("Loewe TV briefly not answering; keeping the last state")
                 return self.data
         if status_resp is None:
@@ -320,7 +345,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_refresh_av_names_on_input()
 
         # Now playing: only while the TV is actually on (standby still answers playback)
-        if status.get("ha_state") == MediaPlayerState.ON:
+        if status.get("ha_state") == MediaPlayerState.ON and not self._switched_off_since(started):
             self.current_channel = self.lookup_channel(
                 playback.get("Locator"), playback.get("MediaItemUuid")
             )
@@ -580,7 +605,20 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         resp = await self._safe_request("InjectRCKey", extra_xml=extra)
         success = bool(resp)
         _LOGGER.debug("InjectRCKey %s", "succeeded" if success else "failed")
+        if success and (alphabet, value) == (RC_ALPHABET, LOEWE_RC_CODES["power_off"]):
+            self._show_switched_off()
         return success
+
+    def _show_switched_off(self) -> None:
+        """Show the TV as off in every entity at once, now that it has accepted the power-off key."""
+        self._power_off_at = time.monotonic()
+        self._power_on_at = 0.0  # not answering no longer means that it is starting up
+        self._clear_now_playing()
+        data = self.data or {}
+        device = {**(data.get("device") or {}), "ha_state": MediaPlayerState.OFF, "sound_output": None}
+        self.async_set_updated_data(
+            {**data, "device": device, "channel": None, "event": {}, "next_event": {}, "artwork": None}
+        )
 
     async def async_power_off(self) -> bool:
         """Put the TV into standby with the discrete power-off key.
@@ -604,10 +642,13 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await super().async_shutdown()
 
     async def _async_follow_up_power_on(self) -> None:
-        """Poll every 3 s for up to ~30 s after a power-on until the TV reports on,
-        instead of waiting for the next regular poll."""
+        """Poll every 3 s for up to ~30 s after a power-on until the TV reports on or is
+        switched off, instead of waiting for the next regular poll."""
+        started = time.monotonic()
         for _ in range(10):
             await asyncio.sleep(FOLLOW_UP_INTERVAL)
+            if self._switched_off_since(started):
+                return
             await self.async_refresh()
             device = (self.data or {}).get("device", {})
             if device.get("ha_state") == MediaPlayerState.ON:
@@ -1001,8 +1042,13 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._event_expires = 0.0
 
     async def _async_update_events(self) -> None:
-        """Fetch current/next programme when the channel changes or the programme ends."""
-        if not self.current_channel:
+        """Fetch current/next programme when the channel changes or the programme ends.
+
+        The channel can change while the TV is being asked (another one chosen, the TV
+        switched off); what was read is then dropped.
+        """
+        channel, locator = self.current_channel, self.current_locator
+        if not channel:
             self.current_event = {}
             self.next_event = {}
             self.artwork = None
@@ -1010,39 +1056,39 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
 
         now = time.time()
-        if self.current_locator != self._event_locator:
+        if locator != self._event_locator:
             self._channel_changed_at = now
         elif now < self._event_expires:
             return
 
         player = f"<{SOAP_PREFIX}:Player>0</{SOAP_PREFIX}:Player>"
-        self.current_event = parsers.parse_event(
-            await self._safe_request("GetCurrentEvent", extra_xml=player)
-        )
-        self.next_event = parsers.parse_event(
-            await self._safe_request("GetNextEvent", extra_xml=player)
-        )
+        current = parsers.parse_event(await self._safe_request("GetCurrentEvent", extra_xml=player))
+        following = parsers.parse_event(await self._safe_request("GetNextEvent", extra_xml=player))
         # Straight after a channel change the TV can still answer with the
         # previous channel's programme; treat that as "no EPG yet" so it is retried.
-        tuned = self._channel_key(self.current_locator or "")
-        for event in (self.current_event, self.next_event):
+        tuned = self._channel_key(locator or "")
+        for event in (current, following):
             if event.get("locator") and self._channel_key(event["locator"]) != tuned:
                 _LOGGER.debug(
                     "EPG answered for %s, not the tuned channel; retrying", event["locator"]
                 )
-                self.current_event, self.next_event = {}, {}
+                current, following = {}, {}
                 break
-        if not self.current_event:
+        if not current:
             # The TV's now/next calls sometimes answer empty for a while (seen
             # after playing a recording); the guide still has the programmes
-            self.current_event, self.next_event = await self._async_events_from_guide(
-                self.current_channel
-            )
-        self._event_locator = self.current_locator
-        self.artwork = await self.async_lookup_artwork(self.current_event.get("name"))
+            current, following = await self._async_events_from_guide(channel)
+        if self._left_channel(channel):
+            return
+        self.current_event, self.next_event = current, following
+        self._event_locator = locator
+        artwork = await self.async_lookup_artwork(current.get("name"))
+        if self._left_channel(channel):
+            return
+        self.artwork = artwork
 
-        start = self.current_event.get("start")
-        duration = self.current_event.get("duration")
+        start = current.get("start")
+        duration = current.get("duration")
         end = start + duration if start is not None and duration else None
         if end and end > now:
             # Re-check just after the programme ends
@@ -1054,10 +1100,22 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._event_expires = now + 60
         _LOGGER.debug(
             "Now playing on %s: %s (next: %s)",
-            self.current_channel["name"],
-            self.current_event.get("name"),
-            self.next_event.get("name"),
+            channel["name"],
+            current.get("name"),
+            following.get("name"),
         )
+
+    def _left_channel(self, channel: dict[str, str]) -> bool:
+        """The TV has left the channel whose programme was being read.
+
+        The programme known so far is then forgotten too, unless it is already
+        the new channel's.
+        """
+        if self.current_channel == channel:
+            return False
+        if self._event_locator != self.current_locator:
+            self.current_event, self.next_event, self.artwork = {}, {}, None
+        return True
 
     @property
     def current_service_name(self) -> Optional[str]:

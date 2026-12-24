@@ -39,10 +39,15 @@ class FakeTV:
         self.lists = [{"name": lst["name"], "view": lst["view"]} for lst in CHANNEL_LISTS]
         self.channels: dict[str, list[dict[str, str]]] = copy.deepcopy(CHANNELS)
         self.unanswered: set[str] = set()  # actions and views it doesn't answer
-        self.falsely_empty: set[str] = set()  # views read as empty although they have channels
+        self.falsely_empty: set[str] = set()  # views read as empty although they have channels, and actions answered without content
         self.page_size = 50
         self.hold: asyncio.Event | None = None  # channel list requests wait for it
-        self.boot_checks = 0  # status checks it leaves unanswered after a channel switched it on
+        self.held: dict[str, asyncio.Event] = {}  # requests of these actions wait for their event
+        self.bodies: dict[str, str] = {}  # what it answers to other actions, e.g. GetCurrentEvent
+        # The power-off key: "standby", "silent" (answers the key, then nothing more) or
+        # "unanswered" (doesn't answer the key and stays on)
+        self.on_power_off = "standby"
+        self.boot_checks = 0  # status checks it leaves unanswered after it was switched on
         self._booting = 0
         self.requests: list[tuple[str, str]] = []
 
@@ -53,6 +58,10 @@ class FakeTV:
             return None
         if not self.reachable or action in self.unanswered:
             return None
+        if action in self.held:
+            await self.held[action].wait()
+        if action in self.falsely_empty:
+            return _answer(action, "").replace("<fcid>1</fcid>", "")
         if action == "GetCurrentStatus":
             return _answer(action, f"<Power>{self.power}</Power>")
         if action == "GetCurrentPlayback":
@@ -67,10 +76,28 @@ class FakeTV:
             return await self._channel_list(body)
         if action == "ZapToMedia":
             self.locator = re.search(r"Locator>([^<]*)<", body)[1]
-            if self.power == "idle":  # a channel switches it on from standby
-                self.power, self._booting = "tv", self.boot_checks
+            self._switch_on()  # a channel switches it on from standby
             return _answer(action, "")
-        return _answer(action, "<Value>0</Value>")
+        if action == "InjectRCKey":
+            return self._key(body)
+        return _answer(action, self.bodies.get(action, "<Value>0</Value>"))
+
+    def _switch_on(self) -> None:
+        if self.power == "idle":
+            self.power, self._booting = "tv", self.boot_checks
+
+    def _key(self, body: str) -> str | None:
+        """React to the discrete power keys; every other key is only answered."""
+        if 'alphabet="l2700" value="22"' in body:
+            self._switch_on()
+        elif 'alphabet="l2700" value="25"' in body:
+            if self.on_power_off == "unanswered":
+                return None
+            if self.on_power_off == "silent":
+                self.reachable = False
+            else:
+                self.power = "idle"
+        return _answer("InjectRCKey", "")
 
     async def _channel_list(self, body: str) -> str | None:
         view = re.search(r"ChannelListView>([^<]*)<", body)[1]

@@ -61,6 +61,11 @@ How this project is developed (specs with [OpenSpec](https://github.com/Fission-
 - On/off follows the TV; `remote.turn_on` / `turn_off` wake the TV and put it into standby
 - `num_repeats`, `delay_secs` and `hold_secs` are supported (see [Holding a key](#holding-a-key))
 
+#### Switching off
+After `turn_off` (remote or media player) or the key `power_off`, all entities show the TV as off as soon as it has accepted the key: no channel, no programme. After the key `power`, which toggles, or the TV's own remote, it can take up to about 45 seconds, because a TV that stops answering might only have lost its network connection for a moment.
+
+#### Key names
+
 Key names for `remote.send_command` (case-insensitive), or any numeric l2700 key code:
 
 | Group | Keys |
@@ -200,7 +205,8 @@ same channel is in several lists and it matters which one the TV uses.
   on the device page (under the disabled entities) and enable it in its settings. On a TV without
   favourites they are enabled from the start.
 - **Unknown** as the state means that the TV is not showing a channel of this list: it is on another
-  list's channel, on an input, playing a recording, or off.
+  list's channel, on an input, playing a recording, or off (how soon it shows that the TV is off:
+  see [Switching off](#switching-off)).
 - **In standby** the TV switches on with the channel you choose; it takes a moment until the select
   shows it. If the TV does not answer at all (in deep standby or off at the mains), Home Assistant
   shows an error: switch the TV on first (see [Switching on from standby](#switching-on-from-standby)).

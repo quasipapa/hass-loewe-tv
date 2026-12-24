@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN, held keys (hold_secs).
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN, held keys (hold_secs), no poll right after a power-off.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Remote platform for Loewe TV (to send RC keys)."""
 
@@ -53,9 +53,11 @@ class LoeweTVRemote(CoordinatorEntity[LoeweTVCoordinator], RemoteEntity):
         await self.coordinator.async_request_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Put the TV into standby."""
+        """Put the TV into standby.
+
+        No refresh here: right after the key the TV may still say that it is on.
+        """
         await self.coordinator.async_power_off()
-        await self.coordinator.async_request_refresh()
 
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send RC keys by name or alias (see LOEWE_RC_CODES / LOEWE_RC_ALIASES and
