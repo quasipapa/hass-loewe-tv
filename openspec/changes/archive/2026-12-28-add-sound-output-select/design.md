@@ -16,7 +16,12 @@ Measured on a Loewe Connect 32 with a Denon AVR-X4000 over HDMI ARC/CEC, 2026-12
 | `0` | `OK` | Sound on the TV speakers, `GetSettings` returned `0` for the 12 s of the test, amplifier stayed on |
 | `1` | `OK` | `GetSettings` returned `1` again |
 
-The amplifier stayed in `SoundViaCecVec` while the TV speakers were active. Remote API 1.0.47, 9.19, describes `SetSetting` with `Name` and `Value` and a `Result` of `OK`, but does not list `SoundViaCec` as a supported name. Not measured: how soon `GetSettings` shows the change, and what happens while the amplifier is in standby.
+The amplifier stayed in `SoundViaCecVec` while the TV speakers were active. Remote API 1.0.47, 9.19, describes `SetSetting` with `Name` and `Value` and a `Result` of `OK`, but does not list `SoundViaCec` as a supported name. Not measured before the implementation: how soon `GetSettings` shows the change, and what happens while the amplifier is in standby.
+
+Measured with the implementation on the same devices, 2026-12-28 (TV software 5.4.6.0):
+
+- `GetSettings` showed the new output at the first read in all five switches from Home Assistant, less than a second after the request.
+- The TV went on listing the amplifier while it was in standby. The first time the amplifier was chosen, it did not switch on, although the TV answered `OK` and reported it as the active output until the next switch 13 s later. After choosing the TV speakers and then the amplifier again, it switched on.
 
 ## Goals / Non-Goals
 
@@ -80,9 +85,9 @@ Rejected: *always creating it, unavailable without an amplifier*: a permanently 
 ## Risks / Trade-offs
 
 - [Other models or software versions reject the setting] → error with nothing changed; the README names the tested model.
-- [The TV may not list an amplifier in standby] → the select is unavailable then. Manual check; the README states the result.
-- [The TV may accept the switch to an amplifier in standby and fall back later] → the read-back may already have succeeded; the next poll corrects the select. Manual check.
-- [The TV may need longer than about two seconds to report the change] → a false error, corrected by the next poll. The manual checks measure it; the number of reads is a constant.
+- [The TV may not list an amplifier in standby] → the select is unavailable then. The tested TV does list it.
+- [The TV may report an amplifier in standby as the output although it does not switch on] → seen in the manual check. The read-back cannot notice it, because the TV itself reports the amplifier; the select shows what the TV reports. The README says to choose the TV speakers and then the amplifier again.
+- [The TV may need longer than about two seconds to report the change] → a false error, corrected by the next poll. The tested TV needed one read of three; the number of reads is a constant.
 - [One unreadable `GetSettings` answer while the TV is on] → the select is unavailable until the next poll, instead of showing a guess. The media player reports the TV speakers in this case, as before.
 
 ## Migration Plan

@@ -412,6 +412,7 @@ Once the TV lists an amplifier, it gets the select entity **Sound output** (e.g.
 An output chosen in the TV's own menu shows with the next poll.
 
 - **Unavailable** means that there is nothing to choose: the TV is off, or it lists no amplifier. Home Assistant skips an action on an unavailable entity without an error, so an automation can only switch the sound while the TV is on.
+- **An amplifier in standby** can be chosen too, but it may not switch on the first time, although the TV and the select already show it as the output. Choose the TV speakers and then the amplifier again; in the test with a Denon AVR-X4000 it switched on the second time.
 - **An error** means that the TV did not switch. Loewe does not document this setting, so the integration reads it back after each change. It is tested on a Loewe Connect 32; other models or software versions may reject it, and the sound then stays where it was.
 
 For example, to play the sound on the TV speakers in the evening:
