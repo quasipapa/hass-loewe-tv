@@ -1,6 +1,8 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log, Wake-on-LAN to the LAN and WLAN addresses, select platform, rate and limit of held keys.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log, Wake-on-LAN to the LAN and WLAN addresses, select platform, rate and limit of held keys, values of the status sensor.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Constants for Loewe TV integration."""
+
+from enum import StrEnum
 
 from homeassistant.const import Platform
 from typing import Final, Set
@@ -142,6 +144,16 @@ def rc_key(name: str) -> tuple[str, int] | None:
         return RC_ALPHABET_HDR, LOEWE_HDR_CODES[key]
     code = rc_code(name)
     return (RC_ALPHABET, code) if code is not None else None
+
+
+class TVStatus(StrEnum):
+    """What the TV is doing, finer than the media player's on and off."""
+
+    ON = "on"
+    STANDBY = "standby"
+    STARTING = "starting"
+    START_FAILED = "start_failed"  # not answering since a turn-on 90 s or more ago
+    UNREACHABLE = "unreachable"  # not answering: deep standby, no power or no network
 
 
 # Platforms supported by this integration

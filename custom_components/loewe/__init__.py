@@ -1,8 +1,9 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log, stored channel lists.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log, stored channel lists, channel up/down report a lost key.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Loewe TV integration for Home Assistant."""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 import logging
 
 import voluptuous as vol
@@ -10,7 +11,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, ENTITY_MATCH_ALL, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import format_mac
@@ -80,18 +81,30 @@ def _target_coordinators(hass: HomeAssistant, call: ServiceCall) -> list[LoeweTV
     return targets
 
 
+async def _async_on_each(
+    coordinators: list[LoeweTVCoordinator], action: Callable[[LoeweTVCoordinator], Awaitable[None]]
+) -> None:
+    """Run an action on every TV, also when it fails on one; then raise the first error."""
+    errors: list[HomeAssistantError] = []
+    for coordinator in coordinators:
+        try:
+            await action(coordinator)
+        except HomeAssistantError as err:
+            errors.append(err)
+    if errors:
+        raise errors[0]
+
+
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up Loewe TV integration (YAML not supported) and its services."""
 
     async def handle_channel_up(call: ServiceCall) -> None:
         """Handle channel up service call."""
-        for coordinator in _target_coordinators(hass, call):
-            await coordinator.async_channel_up()
+        await _async_on_each(_target_coordinators(hass, call), LoeweTVCoordinator.async_channel_up)
 
     async def handle_channel_down(call: ServiceCall) -> None:
         """Handle channel down service call."""
-        for coordinator in _target_coordinators(hass, call):
-            await coordinator.async_channel_down()
+        await _async_on_each(_target_coordinators(hass, call), LoeweTVCoordinator.async_channel_down)
 
     async def handle_refresh_sources(call: ServiceCall) -> None:
         """Handle manual refresh of AV and channel sources."""

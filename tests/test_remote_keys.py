@@ -1,6 +1,6 @@
 # Copyright 2026 quasipapa
 # SPDX-License-Identifier: Apache-2.0
-"""Single and held presses of the TV's remote control keys.
+"""Single and held presses of the TV's remote control keys, and keys that do not arrive.
 
 Verifies openspec/specs/remote-keys.
 """
@@ -10,11 +10,15 @@ from __future__ import annotations
 import re
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.loewe.const import DOMAIN
 from custom_components.loewe.coordinator import LoeweTVCoordinator
 from custom_components.loewe.remote import LoeweTVRemote
+
+from .test_channel_lists import _poll, _restart, _set_up
 
 DOWN = ("l2700", "33")
 RIGHT = ("l2700", "16")
@@ -189,3 +193,231 @@ async def test_send_command_action_holds_the_key(hass, fake_tv, loewe_entry):
 
     keys = [_key(body) for action, body in fake_tv.requests if action == "InjectRCKey"]
     assert keys == [(DOWN, _held(5)), (DOWN, SINGLE)]
+
+
+# ---------- Keys the TV did not accept ----------
+
+INFO, MENU, POWER_OFF = "79", "11", "25"
+PLAYER = "media_player.loewe_tv"
+REMOTE = "remote.loewe_tv"
+STATUS = "sensor.loewe_tv_status"
+
+
+async def _call(hass, action: str, entity_id: str, **data) -> None:
+    domain, service = action.split(".")
+    await hass.services.async_call(domain, service, {"entity_id": entity_id, **data}, blocking=True)
+
+
+async def _send_command(hass, command, **data) -> None:
+    await _call(hass, "remote.send_command", REMOTE, command=command, delay_secs=0, **data)
+
+
+def _sent(fake_tv) -> list[str]:
+    """The codes of the keys sent to the TV, accepted or not."""
+    return [_key(body)[0][1] for action, body in fake_tv.requests if action == "InjectRCKey"]
+
+
+def _assert_names(error, key: str) -> None:
+    assert error.value.translation_key == "key_not_accepted"
+    assert error.value.translation_placeholders == {"key": key}
+    assert key in str(error.value)
+
+
+async def test_key_without_an_answer_is_an_error(hass, fake_tv, loewe_entry):
+    await _set_up(hass, loewe_entry)
+    fake_tv.reachable = False
+
+    with pytest.raises(HomeAssistantError) as error:
+        await _send_command(hass, "info")
+
+    _assert_names(error, "info")
+    assert _sent(fake_tv) == [INFO]  # not sent a second time
+
+
+@pytest.mark.parametrize("power", ["tv", "idle"])
+async def test_accepted_key_is_no_error(hass, fake_tv, loewe_entry, power):
+    fake_tv.power = power
+    await _set_up(hass, loewe_entry)
+    await _send_command(hass, "info")
+    assert fake_tv.accepted_keys == [INFO]
+
+
+async def test_sequence_stops_at_the_first_key_not_accepted(hass, fake_tv, loewe_entry, monkeypatch):
+    await _set_up(hass, loewe_entry)
+    key = fake_tv._key
+    monkeypatch.setattr(fake_tv, "_key", lambda body: None if 'value="33"' in body else key(body))
+
+    with pytest.raises(HomeAssistantError) as error:
+        await _send_command(hass, ["menu", "down", "ok"], num_repeats=2)
+
+    _assert_names(error, "down")
+    assert _sent(fake_tv) == [MENU, MENU, "33"]
+
+
+async def test_unknown_key_is_still_skipped(hass, fake_tv, loewe_entry, caplog):
+    await _set_up(hass, loewe_entry)
+    await _send_command(hass, ["nonsense", "info"])
+    assert fake_tv.accepted_keys == [INFO]
+    assert "Invalid RC key: nonsense" in caplog.text
+
+
+async def test_key_is_tried_after_an_unanswered_poll(hass, fake_tv, loewe_entry):
+    coordinator = await _set_up(hass, loewe_entry)
+    fake_tv.reachable = False
+    await _poll(hass, coordinator)
+    assert hass.states.get(STATUS).state == "unreachable"
+
+    fake_tv.reachable = True
+    await _send_command(hass, "info")
+    assert fake_tv.accepted_keys == [INFO]
+
+
+async def test_button_reports_a_lost_key(hass, fake_tv, loewe_entry):
+    await _set_up(hass, loewe_entry)
+    er.async_get(hass).async_update_entity("button.loewe_tv_menu", disabled_by=None)
+    await _restart(hass, loewe_entry)
+    await _call(hass, "button.press", "button.loewe_tv_menu")
+    assert fake_tv.accepted_keys == [MENU]
+
+    fake_tv.reachable = False
+    with pytest.raises(HomeAssistantError) as error:
+        await _call(hass, "button.press", "button.loewe_tv_menu")
+    _assert_names(error, "menu")
+
+
+@pytest.mark.parametrize(
+    ("action", "code", "key"),
+    [("channel_up", "24", "prog_up"), ("channel_down", "23", "prog_down")],
+)
+async def test_channel_step_reports_a_lost_key(hass, fake_tv, loewe_entry, action, code, key):
+    await _set_up(hass, loewe_entry)
+    await hass.services.async_call(DOMAIN, action, {"entity_id": PLAYER}, blocking=True)
+    assert fake_tv.accepted_keys == [code]
+
+    fake_tv.reachable = False
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(DOMAIN, action, {"entity_id": PLAYER}, blocking=True)
+    _assert_names(error, key)
+
+
+async def test_channel_up_reaches_the_other_tv_although_the_first_fails(hass, fake_tv, loewe_entry, monkeypatch):
+    first = await _set_up(hass, loewe_entry)
+    entry = MockConfigEntry(domain=DOMAIN, title="Bedroom", data=dict(loewe_entry.data))
+    entry.add_to_hass(hass)
+    await _set_up(hass, entry)
+
+    async def no_answer(action, body, **kwargs):
+        return None
+
+    monkeypatch.setattr(first.soap, "request", no_answer)
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(DOMAIN, "channel_up", {}, blocking=True)
+
+    _assert_names(error, "prog_up")
+    assert fake_tv.accepted_keys == ["24"]
+
+
+@pytest.mark.parametrize(
+    ("action", "data", "code", "key"),
+    [
+        ("volume_up", {}, "21", "vol_up"),
+        ("volume_down", {}, "20", "vol_down"),
+        ("volume_mute", {"is_volume_muted": True}, "13", "mute"),
+    ],
+)
+async def test_amplifier_key_reports_a_lost_key(hass, fake_tv, loewe_entry, action, data, code, key):
+    fake_tv.sound_outputs, fake_tv.sound_output = ["#3002", "AVR-X4000"], 1
+    await _set_up(hass, loewe_entry)
+    fake_tv.unanswered.add("InjectRCKey")
+
+    with pytest.raises(HomeAssistantError) as error:
+        await _call(hass, f"media_player.{action}", PLAYER, **data)
+
+    _assert_names(error, key)
+    assert _sent(fake_tv) == [code]
+    assert hass.states.get(PLAYER).attributes["is_volume_muted"] is False
+
+
+@pytest.mark.parametrize(
+    ("action", "entity_id"), [("media_player.turn_off", PLAYER), ("remote.turn_off", REMOTE)]
+)
+async def test_turn_off_without_an_answer_is_no_error(hass, fake_tv, loewe_entry, action, entity_id):
+    await _set_up(hass, loewe_entry)
+    fake_tv.reachable = False
+    await _call(hass, action, entity_id)
+    assert _sent(fake_tv) == [POWER_OFF]
+
+
+# ---------- Keys that meet an expired session ----------
+
+async def test_key_is_sent_again_with_a_renewed_session(hass, fake_tv, loewe_entry):
+    await _set_up(hass, loewe_entry)
+    fake_tv.session_expired = True
+
+    await _send_command(hass, "info")
+
+    assert fake_tv.accepted_keys == [INFO]
+    assert _sent(fake_tv) == [INFO, INFO]
+    assert fake_tv.count("RequestAccess") == 1
+
+
+async def test_power_off_with_an_expired_session(hass, fake_tv, loewe_entry):
+    await _set_up(hass, loewe_entry)
+    fake_tv.session_expired = True
+
+    await _call(hass, "media_player.turn_off", PLAYER)
+
+    assert fake_tv.accepted_keys == [POWER_OFF]
+    assert hass.states.get(PLAYER).state == "off"
+
+
+async def test_session_renewed_by_a_poll_before_the_check(hass, fake_tv, loewe_entry, monkeypatch):
+    coordinator = await _set_up(hass, loewe_entry)
+    fake_tv.session_expired = True
+    request = fake_tv.request
+
+    async def poll_after_the_key(action, body, **kwargs):
+        answer = await request(action, body, **kwargs)
+        if action == "InjectRCKey" and fake_tv.session_expired:
+            await coordinator.async_refresh()  # finds the session expired and renews it
+            assert not fake_tv.session_expired
+        return answer
+
+    monkeypatch.setattr(fake_tv, "request", poll_after_the_key)
+    await _send_command(hass, "info")
+
+    assert fake_tv.accepted_keys == [INFO]
+    assert _sent(fake_tv) == [INFO, INFO]
+
+
+@pytest.mark.parametrize("expired", [False, True])
+async def test_tv_that_answers_keys_without_content_gets_each_key_once(hass, fake_tv, loewe_entry, expired):
+    await _set_up(hass, loewe_entry)
+    fake_tv.empty_key_answers = True
+    fake_tv.session_expired = expired
+
+    await _send_command(hass, "vol_up")
+
+    assert fake_tv.accepted_keys == ["21"]
+
+
+async def test_session_that_cannot_be_renewed_is_an_error(hass, fake_tv, loewe_entry):
+    await _set_up(hass, loewe_entry)
+    fake_tv.session_expired, fake_tv.grants_access = True, False
+
+    with pytest.raises(HomeAssistantError) as error:
+        await _send_command(hass, "info")
+
+    _assert_names(error, "info")
+    assert _sent(fake_tv) == [INFO]
+
+
+async def test_tv_gone_after_an_empty_answer_is_an_error(hass, fake_tv, loewe_entry):
+    await _set_up(hass, loewe_entry)
+    fake_tv.empty_key_answers = True
+    fake_tv.unanswered.add("GetCurrentStatus")
+
+    with pytest.raises(HomeAssistantError):
+        await _send_command(hass, "info")
+
+    assert _sent(fake_tv) == [INFO]

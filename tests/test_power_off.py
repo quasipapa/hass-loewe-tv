@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.loewe import coordinator as coordinator_module
 
@@ -431,7 +433,9 @@ async def test_switched_on_again_from_home_assistant(hass, fake_tv, watching, cl
 @every_way
 async def test_key_not_answered(hass, fake_tv, watching, clock, switch_off):
     fake_tv.on_power_off = "unanswered"
-    await switch_off(hass)
+    # The key as a command reports it (remote-keys), turning off doesn't
+    with pytest.raises(HomeAssistantError) if switch_off is _command_off else nullcontext():
+        await switch_off(hass)
     _assert_shows_arte(hass)
     clock(10)
     await _poll(hass, watching)

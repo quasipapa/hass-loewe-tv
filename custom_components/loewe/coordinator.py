@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -25,6 +25,8 @@ from .const import (
     CONF_AMPLIFIER_ENTITY,
     LOEWE_RC_CODES,
     RC_ALPHABET,
+    TVStatus,
+    rc_key,
 )
 from .network import async_send_wol
 from .artwork import ProgrammeArtwork
@@ -195,6 +197,12 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._power_on_at = float("-inf")
         self._power_off_at = float("-inf")  # the TV last accepted the power-off key
         self._wake_task: Optional[asyncio.Task] = None
+        # Switching on from Home Assistant: the number of the latest start, whether it
+        # is still running, and whether the TV failed to answer it
+        self._start = 0
+        self._starting = False
+        self._start_failed = False
+        self._session_renewals = 0
         self.artwork: Optional[str] = None
         # Recording timers (None until read; kept while the TV is unreachable)
         self.timers: Optional[list[dict[str, Any]]] = None
@@ -287,6 +295,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self._reachable:
             _LOGGER.info("Loewe TV at %s is responding again", self.soap.host)
             self._reachable = True
+        self._start_failed = False
 
         status = parsers.parse_status(status_resp)
         if not status:
@@ -431,6 +440,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result = await self.async_request_access("HomeAssistant")
 
         ok = bool(result and result.get("State", "").lower() == "accepted")
+        self._session_renewals += ok
         _LOGGER.debug("Session repair %s", "successful" if ok else f"failed: {redact.result(result)}")
         return ok
 
@@ -480,7 +490,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         The TV answers Get* calls made with an expired ClientId with an empty
         <XXXResponse>. Commands are not retried because some of them (e.g.
-        ZapToMedia) legitimately reply with an empty body. Network failures
+        ZapToMedia) legitimately reply with an empty body; for keys see
+        _async_send_key. Network failures
         (None) are not retried either: the TV is simply off or unreachable.
         """
         options = {} if timeout is None else {"timeout": timeout}
@@ -658,15 +669,45 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for mode in ("press", *held, "release")
         )
         extra = f"<ltv:InputEventSequence>{events}</ltv:InputEventSequence>"
-        resp = await self._safe_request("InjectRCKey", extra_xml=extra)
-        success = bool(resp)
+        success = await self._async_send_key(extra)
         _LOGGER.debug("InjectRCKey %s", "succeeded" if success else "failed")
         if success and (alphabet, value) == (RC_ALPHABET, LOEWE_RC_CODES["power_off"]):
             self._show_switched_off()
         return success
 
+    async def _async_send_key(self, extra: str) -> bool:
+        """Send an InjectRCKey request; again if it met an expired session.
+
+        The TV answers a key in an expired session without content. Another model might
+        answer every key like that, and a key must not be pressed twice. So the session
+        is checked first, with a request that always has content in a valid one.
+        """
+        renewals = self._session_renewals
+        resp = await self._safe_request("InjectRCKey", extra_xml=extra)
+        if not parsers.is_empty_response(resp):
+            return bool(resp)
+        status = await self._safe_request("GetCurrentStatus")  # renews an expired session
+        if not status or parsers.is_empty_response(status):
+            return False
+        if self._session_renewals == renewals:
+            return True
+        _LOGGER.debug("The session had expired; sending the key again")
+        return bool(await self._safe_request("InjectRCKey", extra_xml=extra))
+
+    async def async_press_key(self, name: str, repeat: int = 0) -> None:
+        """Send a key by its name or code (see const.rc_key); an error if the TV doesn't accept it."""
+        alphabet, code = rc_key(name)
+        if not await self.async_inject_rc_key(code, alphabet, repeat):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="key_not_accepted",
+                translation_placeholders={"key": name},
+            )
+
     def _show_switched_off(self) -> None:
         """Show the TV as off in every entity at once, now that it has accepted the power-off key."""
+        self._reachable = True
+        self._starting = self._start_failed = False
         self._power_off_at = time.monotonic()
         self._power_on_at = float("-inf")  # not answering no longer means that it is starting up
         self._clear_now_playing()
@@ -682,6 +723,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A power-on still waiting for the TV to answer is cancelled.
         """
         self._cancel_wake()
+        if self._starting or self._start_failed:
+            self._starting = self._start_failed = False
+            self.async_update_listeners()
         return await self.async_inject_rc_key(LOEWE_RC_CODES["power_off"])
 
     def _cancel_wake(self) -> None:
@@ -697,9 +741,42 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._lists_task.cancel()
         await super().async_shutdown()
 
-    async def _async_follow_up_power_on(self) -> None:
+    def _begin_start(self) -> int:
+        """The TV is being switched on from here; returns the number of this start."""
+        self._start += 1
+        self._starting = True
+        self._start_failed = False
+        self.async_update_listeners()
+        return self._start
+
+    def _end_start(self, start: int, *, failed: bool = False) -> None:
+        """The TV is on, or it is no use waiting any longer; ignored for all but the latest start."""
+        if start != self._start or not self._starting:
+            return
+        self._starting = False
+        self._start_failed = failed
+        self.async_update_listeners()
+
+    @property
+    def tv_status(self) -> Optional[TVStatus]:
+        """What the TV is doing; ON whenever the media player is not off."""
+        if not self.data:
+            return None
+        if not self.is_off:
+            return TVStatus.ON
+        if self._starting:
+            return TVStatus.STARTING
+        if self._reachable:
+            return TVStatus.STANDBY
+        return TVStatus.START_FAILED if self._start_failed else TVStatus.UNREACHABLE
+
+    async def _async_follow_up_power_on(self, start: int) -> None:
         """Poll every 3 s for up to ~30 s after a power-on until the TV reports on or is
         switched off, instead of waiting for the next regular poll."""
+        await self._async_poll_until_on()
+        self._end_start(start)
+
+    async def _async_poll_until_on(self) -> None:
         started = time.monotonic()
         for _ in range(10):
             await asyncio.sleep(FOLLOW_UP_INTERVAL)
@@ -740,12 +817,13 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._wake_task and not self._wake_task.done():
             _LOGGER.debug("Power-on already pending; sent the Wake-on-LAN packets again")
             return True
+        start = self._begin_start()
         self._wake_task = self._entry.async_create_background_task(
-            self.hass, self._async_wake_and_power_on(), "loewe_power_on"
+            self.hass, self._async_wake_and_power_on(start), "loewe_power_on"
         )
         return True
 
-    async def _async_wake_and_power_on(self) -> None:
+    async def _async_wake_and_power_on(self, start: int) -> None:
         """Wait until the TV answers the Remote API, then send the power-on key."""
         deadline = time.monotonic() + WAKE_TIMEOUT
         while True:
@@ -759,19 +837,20 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "enabled in the TV's network settings",
                     WAKE_TIMEOUT,
                 )
+                self._end_start(start, failed=True)
                 return
             await asyncio.sleep(max(0.0, started + WAKE_CHECK_INTERVAL - time.monotonic()))
 
-        self._follow_power_on()
+        self._follow_power_on(start)
         await self.async_inject_rc_key(LOEWE_RC_CODES["power_on"])
 
-    def _follow_power_on(self) -> None:
+    def _follow_power_on(self, start: int) -> None:
         """Follow the TV as it switches on: from here on, dropping off the network means
         that it is starting up (POWER_ON_GRACE)."""
         self._power_on_at = time.monotonic()
         if self._entry:
             self._entry.async_create_background_task(
-                self.hass, self._async_follow_up_power_on(), "loewe_power_on_follow_up"
+                self.hass, self._async_follow_up_power_on(start), "loewe_power_on_follow_up"
             )
 
     # ---------------------- Sources / Channels ----------------------
@@ -1204,7 +1283,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ok = bool(resp)  # ZapToMedia gives an empty but syntactically valid response on success
         if ok and self.is_off:
             # Nothing to show until the TV reports on; the polls find the channel then
-            self._follow_power_on()
+            self._follow_power_on(self._begin_start())
         elif ok:
             # Optimistic update; the next poll fetches the programme for the new channel
             self.current_locator = locator
@@ -1258,10 +1337,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
 
     async def async_channel_up(self) -> None:
-        await self.async_inject_rc_key(LOEWE_RC_CODES["prog_up"])
+        await self.async_press_key("prog_up")
 
     async def async_channel_down(self) -> None:
-        await self.async_inject_rc_key(LOEWE_RC_CODES["prog_down"])
+        await self.async_press_key("prog_down")
 
     # ---------------------- Recording timers ----------------------
 

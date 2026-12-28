@@ -27,6 +27,7 @@ The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, t
 - **Volume through an external amplifier** (HDMI ARC/CEC): volume up/down and mute reach the amplifier through the TV, and the volume slider through the amplifier's own media player.
 - **Choosing the sound output**: a select entity switches the TV's sound between its own speakers and the amplifier, which stays on (see [Choosing the sound output](#choosing-the-sound-output)).
 - **Switching on over WLAN**: Wake-on-LAN reaches a TV on WLAN too, and the power-on key waits until the TV answers (see [Switching on from standby](#switching-on-from-standby)).
+- **Status of the TV**: a sensor tells standby, starting and unreachable apart, and a key that does not reach the TV is reported as an error (see [Status of the TV](#status-of-the-tv) and [When a key does not arrive](#when-a-key-does-not-arrive)).
 - **Drop-down lists of channels** for dashboards: one select entity per favourites list and per full channel list, filled also while the TV is off (see [Choosing channels from a list](#choosing-channels-from-a-list)).
 - **Finding the TV on the network**: Home Assistant discovers the TV by DHCP and follows its new IP address; it can also be added by host name (see [Finding the TV on the network](#finding-the-tv-on-the-network)).
 
@@ -110,6 +111,43 @@ data:
 
 Tested on a Loewe Connect 32; other models may react differently.
 
+#### When a key does not arrive
+If the TV does not accept a key, the action fails with an error that names the key. This applies to `remote.send_command`, the [buttons](#buttons), `loewe.channel_up` / `loewe.channel_down`, and volume up/down and mute on the media player while an amplifier plays the sound. Switching the TV off (`media_player.turn_off`, `remote.turn_off`) never fails, so a script that switches everything off does not stop at a TV that is off already.
+
+- `remote.send_command` with several keys stops at the first one that the TV did not accept.
+- No error means that the TV accepted the key, not that the key had an effect: the TV does not say so.
+- If the TV does not answer at all, it can take up to about 8 seconds until the error appears.
+- The key `power_on` does not wake a TV that does not answer. Use `remote.turn_on` or `media_player.turn_on`, which wake it first (see [Switching on from standby](#switching-on-from-standby)).
+
+A script stops at the error. To let it go on, add `continue_on_error`:
+
+```yaml
+action: remote.send_command
+target:
+  entity_id: remote.lounge_tv
+data:
+  command: info
+continue_on_error: true
+```
+
+Or send keys only while the TV can take them, with a condition on the [Status](#status-of-the-tv) sensor:
+
+```yaml
+condition: state
+entity_id: sensor.lounge_tv_status
+state: ["on", "standby"]
+```
+
+The condition prevents most errors, but not all. The error itself does not change the sensor, which follows the polls (about every 10 seconds) and switching on and off from Home Assistant. When a key fails, the sensor can show:
+
+| Status | Why the key failed |
+|---|---|
+| `unreachable` | The usual case: the TV is in deep standby, or has no power or network |
+| `starting` | The TV is waking up and does not take keys yet |
+| `start_failed` | The TV has not answered since it was last switched on from Home Assistant |
+| `standby` | The TV has just stopped answering; the sensor changes to `unreachable` with the next poll |
+| `on` | The connection has just been lost. The TV is shown as on for up to about 45 seconds, because it might only be a short network drop, or somewhat longer while it starts up |
+
 ### Buttons
 - Optional button entities (disabled by default) for:
   - Volume Up / Down, Mute (passed on to an amplifier over HDMI-CEC, see [External amplifier](#external-amplifier)), Channel Up / Down
@@ -123,6 +161,7 @@ Tested on a Loewe Connect 32; other models may react differently.
 - For a TV with an amplifier over HDMI (ARC/CEC): shows whether the sound plays on the TV speakers or on the amplifier, and switches between them (see [Choosing the sound output](#choosing-the-sound-output))
 
 ### Sensors
+- **Status**: whether the TV is on, in standby, starting, or cannot be reached (see [Status of the TV](#status-of-the-tv))
 - **Current Service**: the channel name, or the input name (e.g. HDMI 1)
 - **Current Programme**: the programme on the current channel, with start/end times, description and next programme as attributes
 - **Scheduled Recordings**: the number of recording timers on the TV's DR+ recorder; the `recordings` attribute lists each one (title, channel, start, end, `repeat` (`weekdays`, `daily`, `weekly` or `series`), whether it is recording now or in conflict, and `series_episode` for the episode timers a series recording creates), and `recording_now` is true while one is recording. Read every 5 minutes, and straight after `loewe.record`
@@ -354,9 +393,36 @@ Discovery does not work when Home Assistant cannot see the DHCP requests of your
 ### Switching on from standby
 To be switched on from Home Assistant, the TV has to keep its network interfaces on in standby. Enable this on the TV under **Multimedia/Netzwerk → Netzwerkeinstellungen → TV einschalten über LAN** (switch TV on via LAN) → **ein** (on). Without it, the TV cannot be switched on from Home Assistant.
 
-`media_player.turn_on` and `remote.turn_on` then send a Wake-on-LAN packet to each of the TV's network interfaces (LAN and WLAN) and the power-on key as soon as the TV answers. Over WLAN the TV takes up to about a minute to answer; the media player stays `off` until the TV is on. If the TV has not answered after 90 seconds, no key is sent and the log has a warning.
+`media_player.turn_on` and `remote.turn_on` then send a Wake-on-LAN packet to each of the TV's network interfaces (LAN and WLAN) and the power-on key as soon as the TV answers. Over WLAN the TV takes up to about a minute to answer; the media player stays `off` until the TV is on. If the TV has not answered after 90 seconds, no key is sent, the log has a warning and the **Status** sensor shows `start_failed`.
 
 Updating from 1.6.2 or earlier: the integration knows only the TV's LAN address until the TV has been on once with the new version. Switch the TV on once with its remote control; from then on it can also be switched on over WLAN.
+
+### Status of the TV
+The media player is `off` whether the TV is in standby, starting, or cannot be reached. The sensor **Status** (e.g. `sensor.lounge_tv_status`) tells them apart:
+
+| State | Shown as | Meaning |
+|---|---|---|
+| `on` | On | The media player is not `off` |
+| `standby` | Standby | The TV is off and answers |
+| `starting` | Starting | Home Assistant is switching the TV on. Over WLAN this can take more than a minute |
+| `start_failed` | Start failed | The TV has not answered within 90 seconds. The state stays until the TV answers or is switched on or off from Home Assistant |
+| `unreachable` | Unreachable | The TV does not answer: it is in deep standby, or has no power or network. Home Assistant cannot tell these apart |
+
+`unreachable` is normal while the TV is off: a Loewe Connect 32 stops answering about 20 seconds after it was switched off. It can still be switched on.
+
+For example, to be told when the TV did not start:
+
+```yaml
+alias: TV did not start
+triggers:
+  - trigger: state
+    entity_id: sensor.lounge_tv_status
+    to: start_failed
+actions:
+  - action: notify.notify
+    data:
+      message: The TV did not answer when it was switched on.
+```
 
 ### Programme artwork
 The TV's guide has programme titles but no pictures, so the integration looks each programme title up and shows its artwork on the media player:

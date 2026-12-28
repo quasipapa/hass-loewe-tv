@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy, channel logos for the selects, power-off shown by the coordinator.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy, channel logos for the selects, power-off shown by the coordinator, an error when the amplifier did not get a volume key.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Media Player platform for Loewe TV."""
 
@@ -31,7 +31,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
-from .const import LOEWE_HDR_CODES, LOEWE_RC_CODES, RC_ALPHABET_HDR
+from .const import LOEWE_HDR_CODES, RC_ALPHABET_HDR
 from .coordinator import LoeweConfigEntry, LoeweTVCoordinator
 from .parsers import channel_title
 
@@ -832,8 +832,8 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
 
     async def _async_amplifier_key(self, key: str) -> None:
         """Send a volume key for the amplifier, then read the level and mute it reports back."""
-        if await self.coordinator.async_inject_rc_key(LOEWE_RC_CODES[key]):
-            await self.coordinator.async_request_refresh()
+        await self.coordinator.async_press_key(key)
+        await self.coordinator.async_request_refresh()
 
     async def async_volume_up(self) -> None:
         """A key step on the amplifier; on the TV speakers HA's default (level + volume_step)."""
@@ -851,9 +851,8 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
     async def async_mute_volume(self, mute: bool) -> None:
         if self.coordinator.sound_output:
             # The mute key toggles: only press it to change the state the TV reports
-            if self.is_volume_muted != mute and await self.coordinator.async_inject_rc_key(
-                LOEWE_RC_CODES["mute"]
-            ):
+            if self.is_volume_muted != mute:
+                await self.coordinator.async_press_key("mute")
                 self._set_optimistic(mute=mute)
                 await self.coordinator.async_request_refresh()
             return

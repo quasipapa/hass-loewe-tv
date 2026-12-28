@@ -28,6 +28,11 @@ def _answer(action: str, body: str) -> str:
     )
 
 
+def _empty(action: str) -> str:
+    """An answer without content, not even the session's IDs."""
+    return _answer(action, "").replace("<fcid>1</fcid>", "")
+
+
 def settings_answer(sound_via_cec: str, cec_entries: list[str]) -> str:
     """The GetSettings answer of a Loewe Connect 32 with these CEC sound outputs, as it sends it."""
     entries = "".join(f"<m:V>{entry}</m:V>" for entry in cec_entries)
@@ -82,7 +87,23 @@ class FakeTV:
         self._sound_output_reads = 0  # reads left that get it
         self.boot_checks = 0  # status checks it leaves unanswered after it was switched on
         self._booting = 0
+        # An expired session: it answers requests without content and ignores keys,
+        # until the integration has asked for access again
+        self.session_expired = False
+        self.grants_access = True
+        self.empty_key_answers = False  # answers keys without content in a valid session too
+        self.accepted_keys: list[str] = []  # codes of the keys that had an effect
         self.requests: list[tuple[str, str]] = []
+
+    async def request_access(self) -> dict[str, str] | None:
+        """Hand out a session; always the same IDs, as the real TV may do."""
+        self.requests.append(("RequestAccess", ""))
+        if not self.reachable:
+            return None
+        if not self.grants_access:
+            return {"State": "Denied"}
+        self.session_expired = False
+        return {"State": "Accepted", "ClientId": "LRemoteClient-0-1", "fcid": "1"}
 
     async def request(self, action: str, body: str, **_: Any) -> str | None:
         self.requests.append((action, body))
@@ -93,8 +114,8 @@ class FakeTV:
             return None
         if action in self.held:
             await self.held[action].wait()
-        if action in self.falsely_empty:
-            return _answer(action, "").replace("<fcid>1</fcid>", "")
+        if action in self.falsely_empty or self.session_expired:
+            return _empty(action)
         if action == "GetCurrentStatus":
             return _answer(action, f"<Power>{self.power}</Power>")
         if action == "GetCurrentPlayback":
@@ -141,7 +162,7 @@ class FakeTV:
             self.power, self._booting = "tv", self.boot_checks
 
     def _key(self, body: str) -> str | None:
-        """React to the discrete power keys; every other key is only answered."""
+        """React to the discrete power keys; every other key is only noted and answered."""
         if 'alphabet="l2700" value="22"' in body:
             self._switch_on()
         elif 'alphabet="l2700" value="25"' in body:
@@ -151,7 +172,8 @@ class FakeTV:
                 self.reachable = False
             else:
                 self.power = "idle"
-        return _answer("InjectRCKey", "")
+        self.accepted_keys.append(re.search(r'value="(\d+)"', body)[1])
+        return _empty("InjectRCKey") if self.empty_key_answers else _answer("InjectRCKey", "")
 
     async def _channel_list(self, body: str) -> str | None:
         view = re.search(r"ChannelListView>([^<]*)<", body)[1]

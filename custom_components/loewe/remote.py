@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN, held keys (hold_secs), no poll right after a power-off.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN, held keys (hold_secs), no poll right after a power-off, an error when the TV did not accept a key.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Remote platform for Loewe TV (to send RC keys)."""
 
@@ -65,7 +65,8 @@ class LoeweTVRemote(CoordinatorEntity[LoeweTVCoordinator], RemoteEntity):
 
         Honours num_repeats, delay_secs (between key presses) and hold_secs,
         which holds every press: it sets the number of repeat events the TV
-        gets, not how long this action takes.
+        gets, not how long this action takes. Fails at the first key the TV
+        does not accept, without sending the rest.
         """
         num_repeats: int = kwargs.get("num_repeats", 1)
         delay_secs: float = kwargs.get("delay_secs", 0.5)
@@ -79,17 +80,16 @@ class LoeweTVRemote(CoordinatorEntity[LoeweTVCoordinator], RemoteEntity):
         # At least one repeat event: without one it would be a single press
         repeat = max(1, round(hold_secs * HOLD_REPEATS_PER_SECOND)) if hold_secs > 0 else 0
 
-        keys: list[tuple[str, tuple[str, int]]] = []
+        keys: list[str] = []
         for cmd in [command] if isinstance(command, str) else command:
-            if (key := rc_key(cmd)) is None:
+            if rc_key(cmd) is None:
                 _LOGGER.warning("Invalid RC key: %s", cmd)
                 continue
-            keys.append((cmd, key))
+            keys.append(cmd)
 
         # Each key is repeated num_repeats times before the next key (unchanged behaviour)
         presses = [key for key in keys for _ in range(num_repeats)]
-        for index, (cmd, (alphabet, code)) in enumerate(presses):
+        for index, key in enumerate(presses):
             if index and delay_secs:
                 await asyncio.sleep(delay_secs)
-            _LOGGER.debug("LoeweTV: Sending RC key %s/%s (%s)", alphabet, code, cmd)
-            await self.coordinator.async_inject_rc_key(code, alphabet, repeat)
+            await self.coordinator.async_press_key(key, repeat)

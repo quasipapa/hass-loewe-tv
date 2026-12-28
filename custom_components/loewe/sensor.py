@@ -1,3 +1,5 @@
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): status of the TV.
+# Licensed under the Apache License 2.0; see LICENSE.
 """Sensor platform for Loewe TV."""
 
 from __future__ import annotations
@@ -5,11 +7,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import TVStatus
 from .coordinator import LoeweConfigEntry, LoeweTVCoordinator
 from .parsers import TIMER_ATTR_CONFLICT, TIMER_ATTR_RECORDING, TIMER_ATTR_SERIES
 
@@ -25,6 +28,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(
         [
+            StatusSensor(coordinator, entry),
             CurrentServiceSensor(coordinator, entry),
             CurrentProgrammeSensor(coordinator, entry),
             ScheduledRecordingsSensor(coordinator, entry),
@@ -36,6 +40,25 @@ def _iso(timestamp: int | None) -> str | None:
     if timestamp is None:
         return None
     return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat()
+
+
+class StatusSensor(CoordinatorEntity[LoeweTVCoordinator], SensorEntity):
+    """Whether the TV is on, in standby, starting, or cannot be reached."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "status"
+    _attr_icon = "mdi:television-shimmer"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [status.value for status in TVStatus]
+
+    def __init__(self, coordinator: LoeweTVCoordinator, entry: LoeweConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_status"
+        self._attr_device_info = coordinator.device_info
+
+    @property
+    def native_value(self) -> TVStatus | None:
+        return self.coordinator.tv_status
 
 
 class CurrentServiceSensor(CoordinatorEntity, SensorEntity):
