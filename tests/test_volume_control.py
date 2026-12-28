@@ -29,26 +29,7 @@ from custom_components.loewe.coordinator import LoeweTVCoordinator
 from custom_components.loewe.media_player import LoeweTVMediaPlayer
 from custom_components.loewe.remote import LoeweTVRemote
 
-
-def _settings(sound_via_cec: str, cec_entries: list[str]) -> str:
-    entries = "".join(f"<m:V>{entry}</m:V>" for entry in cec_entries)
-    return (
-        '<SOAP-ENV:Envelope xmlns:SOAP-ENV="http://schemas.xmlsoap.org/soap/envelope/">'
-        "<SOAP-ENV:Header/><SOAP-ENV:Body>"
-        '<m:GetSettingsResponse xmlns:m="urn:loewe.de:RemoteTV:Tablet">'
-        "<m:fcid>1</m:fcid><m:ClientId>LRemoteClient-0-1</m:ClientId>"
-        "<m:WolEnable>0</m:WolEnable><m:NetworkHostName>Loewe Connect 32</m:NetworkHostName>"
-        "<m:TvServiceAudioIndex>3</m:TvServiceAudioIndex>"
-        "<m:SoundComponentPlaybackVia>6</m:SoundComponentPlaybackVia>"
-        "<m:SoundVia>0</m:SoundVia>"
-        f"<m:SoundViaCec>{sound_via_cec}</m:SoundViaCec>"
-        "<m:SoundComponentPlaybackViaVec><m:V>0</m:V><m:V>10</m:V><m:V>2</m:V><m:V>6</m:V>"
-        "</m:SoundComponentPlaybackViaVec>"
-        "<m:SoundViaVec></m:SoundViaVec>"
-        f"<m:SoundViaCecVec>{entries}</m:SoundViaCecVec>"
-        "</m:GetSettingsResponse></SOAP-ENV:Body></SOAP-ENV:Envelope>"
-    )
-
+from .fake_tv import settings_answer as _settings
 
 SETTINGS_AVR = _settings("1", ["#3002", "AVR-X4000"])
 SETTINGS_TV_SPEAKERS = _settings("0", ["#3002", "AVR-X4000"])

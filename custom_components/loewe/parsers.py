@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, MAC addresses for Wake-on-LAN, channel titles.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, list of sound outputs, MAC addresses for Wake-on-LAN, channel titles.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Response parsers for Loewe TV SOAP API."""
 
@@ -15,6 +15,9 @@ import xml.etree.ElementTree as ET
 _LOGGER = logging.getLogger(__name__)
 SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
 LTV_NS = "urn:loewe.de:RemoteTV:Tablet"
+
+# The TV's own speakers among the sound outputs, next to the names of amplifiers
+SOUND_OUTPUT_TV = "tv"
 
 
 # ---------------------- Shared Helper ----------------------
@@ -192,12 +195,21 @@ def parse_mute(xml: Optional[str]) -> Any:
     return None
 
 
-def parse_sound_output(xml: Optional[str]) -> Optional[str]:
-    """The HDMI-CEC audio system the TV plays through (GetSettings), or None for its speakers.
+def is_result_ok(xml: Optional[str]) -> bool:
+    """Whether the TV answered a command with the Result OK (e.g. SetSetting)."""
+    resp = _extract_response_body(xml)
+    result = _find(resp, "Result") if resp is not None else None
+    return result is not None and (result.text or "").strip() == "OK"
+
+
+def parse_sound_outputs(xml: Optional[str]) -> Optional[dict[str, Any]]:
+    """The sound outputs the TV lists (GetSettings), or None if they can't be read:
+    {"options": {"tv": 0, "AVR-X4000": 1}, "active": "AVR-X4000"}
 
     SoundViaCec is an index into SoundViaCecVec. Its entries are the TV's own
     text references ("#3002", the TV speakers) and the names of CEC audio
-    systems ("AVR-X4000"). Anything unreadable counts as the TV speakers.
+    systems ("AVR-X4000"). The options have the TV's order and keep the index;
+    of entries with the same meaning only the first is one.
     """
     resp = _extract_response_body(xml)
     if resp is None:
@@ -214,10 +226,28 @@ def parse_sound_output(xml: Optional[str]) -> Optional[str]:
         index = int((selected.text or "").strip()) if selected is not None else -1
     except ValueError:
         return None
-    if not 0 <= index < len(entries):
+    outputs = [SOUND_OUTPUT_TV if entry.startswith("#") else entry for entry in entries]
+    if not 0 <= index < len(outputs) or not outputs[index]:
         return None
-    name = entries[index]
-    return name if name and not name.startswith("#") else None
+    options: dict[str, int] = {}
+    for position, output in enumerate(outputs):
+        if output:
+            options.setdefault(output, position)
+    return {"options": options, "active": outputs[index]}
+
+
+def active_amplifier(outputs: Optional[dict[str, Any]]) -> Optional[str]:
+    """The HDMI-CEC audio system the TV plays through, or None for its speakers.
+
+    `outputs` is a result of parse_sound_outputs; an unreadable one counts as the TV speakers.
+    """
+    active = outputs["active"] if outputs else SOUND_OUTPUT_TV
+    return active if active != SOUND_OUTPUT_TV else None
+
+
+def parse_sound_output(xml: Optional[str]) -> Optional[str]:
+    """The HDMI-CEC audio system the TV plays through (GetSettings), or None for its speakers."""
+    return active_amplifier(parse_sound_outputs(xml))
 
 
 def parse_channel_lists(xml: Optional[str]) -> list[dict[str, str]]:

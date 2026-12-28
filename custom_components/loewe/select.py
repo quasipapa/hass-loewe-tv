@@ -1,6 +1,6 @@
 # Copyright 2026 quasipapa
 # SPDX-License-Identifier: Apache-2.0
-"""Select platform for Loewe TV: one drop-down list of channels per channel list."""
+"""Select platform for Loewe TV: one drop-down list of channels per channel list, and the sound output."""
 
 from __future__ import annotations
 from typing import Any
@@ -14,13 +14,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import LoeweConfigEntry, LoeweTVCoordinator
-from .parsers import channel_title
+from .parsers import SOUND_OUTPUT_TV, channel_title
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: LoeweConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    """Set up a select for each channel list, also for lists that become known later."""
+    """Set up a select for each channel list and one for the sound output, also for lists
+    and an amplifier that become known later."""
     coordinator = entry.runtime_data
     added: set[str] = set()
 
@@ -45,8 +46,18 @@ async def async_setup_entry(
             added.update(select.view for select in new)
             async_add_entities(new)
 
-    add_new_lists()
-    entry.async_on_unload(coordinator.async_add_listener(add_new_lists))
+    sound_output_added = False
+
+    @callback
+    def add_sound_output() -> None:
+        nonlocal sound_output_added
+        if not sound_output_added and _sound_options(coordinator):
+            sound_output_added = True
+            async_add_entities([LoeweTVSoundOutputSelect(coordinator, entry.entry_id)])
+
+    for add in (add_new_lists, add_sound_output):
+        add()
+        entry.async_on_unload(coordinator.async_add_listener(add))
 
 
 class LoeweTVChannelSelect(CoordinatorEntity[LoeweTVCoordinator], SelectEntity):
@@ -122,6 +133,54 @@ class LoeweTVChannelSelect(CoordinatorEntity[LoeweTVCoordinator], SelectEntity):
                 translation_key="channel_not_switched",
                 translation_placeholders={"channel": option},
             )
+
+
+class LoeweTVSoundOutputSelect(CoordinatorEntity[LoeweTVCoordinator], SelectEntity):
+    """Where the TV's sound plays: "tv" (its own speakers) or the name of an HDMI-CEC amplifier."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "sound_output"
+    _attr_icon = "mdi:speaker"
+
+    def __init__(self, coordinator: LoeweTVCoordinator, entry_id: str) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry_id}_sound_output"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return self.coordinator.device_info
+
+    @property
+    def available(self) -> bool:
+        """Available while there is a choice: the TV is on and lists an amplifier."""
+        return super().available and bool(self.options)
+
+    @property
+    def options(self) -> list[str]:
+        return _sound_options(self.coordinator)
+
+    @property
+    def current_option(self) -> str | None:
+        outputs = self.coordinator.sound_outputs
+        return outputs["active"] if outputs else None
+
+    async def async_select_option(self, option: str) -> None:
+        """Switch the sound; the error appears when the TV doesn't report the chosen output."""
+        if await self.coordinator.async_select_sound_output(option):
+            return
+        if option == SOUND_OUTPUT_TV:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="tv_speakers_not_selected")
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="sound_output_not_selected",
+            translation_placeholders={"output": option},
+        )
+
+
+def _sound_options(coordinator: LoeweTVCoordinator) -> list[str]:
+    """The sound outputs to choose from; none unless the TV lists its speakers and an amplifier."""
+    options = list((coordinator.sound_outputs or {}).get("options", ()))
+    return options if SOUND_OUTPUT_TV in options and len(options) > 1 else []
 
 
 def _options(channels: list[dict[str, str]]) -> dict[str, dict[str, str]]:

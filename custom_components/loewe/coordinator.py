@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off.
+# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -101,6 +101,12 @@ GUIDE_CACHE_SECONDS = 600
 GUIDE_PAST_SECONDS = 3 * 3600
 GUIDE_MAX_PROGRAMMES = 1000
 
+# After switching the sound output, GetSettings is read up to this many times, this
+# many seconds apart, until the TV reports the new one. SoundViaCec is not among the
+# settings that the Remote API documents for SetSetting, so its OK alone doesn't count.
+SOUND_OUTPUT_READS = 3
+SOUND_OUTPUT_READ_INTERVAL = 1
+
 # ProgramTimer's repeatDays is documented as a weekday bitmask, but the TV
 # (SL420, SW 5.4) only turns it into its own types: weekdays alone give
 # "Mon-Fri", any weekend day gives "Daily". Its Weekly and Series types can't
@@ -183,6 +189,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._event_expires = 0.0
         self._channel_changed_at = 0.0
         self._last_on_at = 0.0
+        # The latest reading of the sound outputs (None: off, or not read), by a poll or
+        # after switching; entities use the one in `data`
+        self._sound_outputs: Optional[dict[str, Any]] = None
         self._power_on_at = float("-inf")
         self._power_off_at = float("-inf")  # the TV last accepted the power-off key
         self._wake_task: Optional[asyncio.Task] = None
@@ -270,7 +279,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "ha_state": MediaPlayerState.OFF,
                     "volume": None,
                     "mute": None,
-                    "sound_output": None,
+                    **self._sound_data(),
                 },
                 "timers": self.timers,
             }
@@ -317,10 +326,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         device = await self.async_get_device_data()
         volume_resp = await self._safe_request("GetVolume")
         mute_resp = await self._safe_request("GetMute")
-        # The HDMI-CEC amplifier the TV plays through (None: its own speakers)
-        sound_output = (
-            parsers.parse_sound_output(await self._safe_request("GetSettings")) if is_on else None
-        )
+        if is_on:
+            self._sound_outputs = parsers.parse_sound_outputs(await self._safe_request("GetSettings"))
 
         playback = parsers.parse_playback(playback_resp)
         volume = parsers.parse_volume(volume_resp)
@@ -372,7 +379,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "ha_state": status.get("ha_state", "unknown"),
                 "volume": volume,
                 "mute": mute,
-                "sound_output": sound_output,
+                **self._sound_data(),  # may be newer than this poll's own reading
             },
             "timers": self.timers,
         }
@@ -550,6 +557,55 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return ((self.data or {}).get("device") or {}).get("sound_output")
 
     @property
+    def sound_outputs(self) -> Optional[dict[str, Any]]:
+        """The sound outputs the TV lists and the active one (see parsers.parse_sound_outputs),
+        or None while the TV is off or they can't be read."""
+        return ((self.data or {}).get("device") or {}).get("sound_outputs")
+
+    def _sound_data(self) -> dict[str, Any]:
+        """The latest reading of the sound outputs, for `data["device"]`."""
+        return {
+            "sound_output": parsers.active_amplifier(self._sound_outputs),
+            "sound_outputs": self._sound_outputs,
+        }
+
+    async def async_select_sound_output(self, output: str) -> bool:
+        """Switch the sound to one of the TV's `sound_outputs`; True once the TV reports it."""
+        index = (self.sound_outputs or {"options": {}})["options"].get(output)
+        if index is None:
+            return False
+        started = time.monotonic()
+        _LOGGER.debug("Switching the sound output to %s (%s)", output, index)
+        extra_xml = (
+            f"<{SOAP_PREFIX}:Name>SoundViaCec</{SOAP_PREFIX}:Name>"
+            f"<{SOAP_PREFIX}:Value>{index}</{SOAP_PREFIX}:Value>"
+        )
+        resp = await self._safe_request("SetSetting", extra_xml=extra_xml)
+        if not parsers.is_result_ok(resp):
+            _LOGGER.debug("The TV did not accept the sound output %s", output)
+            return False
+
+        switched = False
+        for read in range(1, SOUND_OUTPUT_READS + 1):
+            if read > 1:
+                await asyncio.sleep(SOUND_OUTPUT_READ_INTERVAL)
+            outputs = parsers.parse_sound_outputs(await self._safe_request("GetSettings"))
+            if self.is_off or self._switched_off_since(started):
+                _LOGGER.debug("Loewe TV was switched off meanwhile; discarding its sound output")
+                return False
+            if outputs:
+                self._sound_outputs = outputs
+                if switched := outputs["active"] == output:
+                    break
+        _LOGGER.debug("Sound output %s after %s reads: switched=%s", output, read, switched)
+
+        device = {**(self.data.get("device") or {}), **self._sound_data()}
+        self.async_set_updated_data({**self.data, "device": device})
+        if switched:
+            await self.async_request_refresh()  # the volume level and mute state may be the other output's
+        return switched
+
+    @property
     def volume_entity(self) -> Optional[str]:
         """The media player that the volume slider goes to instead of the TV, if any.
 
@@ -615,7 +671,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._power_on_at = float("-inf")  # not answering no longer means that it is starting up
         self._clear_now_playing()
         data = self.data or {}
-        device = {**(data.get("device") or {}), "ha_state": MediaPlayerState.OFF, "sound_output": None}
+        device = {**(data.get("device") or {}), "ha_state": MediaPlayerState.OFF, **self._sound_data()}
         self.async_set_updated_data(
             {**data, "device": device, "channel": None, "event": {}, "next_event": {}, "artwork": None}
         )
@@ -1034,6 +1090,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return await self.artwork_source.async_lookup(title)
 
     def _clear_now_playing(self) -> None:
+        """Forget what is only known while the TV is on: channel, programme, sound outputs."""
+        self._sound_outputs = None
         self.current_channel = None
         self.current_event = {}
         self.next_event = {}
