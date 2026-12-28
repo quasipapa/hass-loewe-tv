@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): identifiers masked in the log.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): identifiers masked in the log.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Utility helpers for Loewe TV integration."""
 

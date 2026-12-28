@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options menu with settings, image cache switch and cache clearing, amplifier media player, identifiers masked in the log, Wake-on-LAN addresses stored, DHCP discovery, setup by host name.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): options menu with settings, image cache switch and cache clearing, amplifier media player, identifiers masked in the log, Wake-on-LAN addresses stored, DHCP discovery, setup by host name.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Config flow for Loewe TV integration."""
 

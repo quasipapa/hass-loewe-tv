@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log, stored channel lists.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log, stored channel lists.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Loewe TV integration for Home Assistant."""
 from __future__ import annotations

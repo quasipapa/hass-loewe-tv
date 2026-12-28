@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, list of sound outputs, MAC addresses for Wake-on-LAN, channel titles.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, list of sound outputs, MAC addresses for Wake-on-LAN, channel titles.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Response parsers for Loewe TV SOAP API."""
 
