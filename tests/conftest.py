@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared fixtures for the Loewe TV tests."""
 
+import time
+from types import SimpleNamespace
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -10,6 +13,8 @@ from custom_components.loewe.const import DOMAIN
 from custom_components.loewe.soap import LoeweSoapClient
 
 from .fake_tv import HOST, FakeTV
+
+UPTIME = 3600
 
 
 @pytest.fixture(autouse=True)
@@ -63,3 +68,26 @@ def loewe_entry(hass, hass_storage) -> MockConfigEntry:
     )
     entry.add_to_hass(hass)
     return entry
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Moves the coordinator's clock forward: clock(20) is 20 seconds later.
+
+    time.monotonic starts at UPTIME, not at the time since this computer was started,
+    which is only a minute or two in CI. clock(100 - UPTIME) before the set-up makes it a
+    computer that was started 100 seconds ago.
+    """
+    offset = 0.0
+    start = time.monotonic()
+
+    def forward(seconds: float) -> None:
+        nonlocal offset
+        offset += seconds
+
+    monkeypatch.setattr(
+        coordinator_module,
+        "time",
+        SimpleNamespace(time=lambda: time.time() + offset, monotonic=lambda: UPTIME + time.monotonic() - start + offset),
+    )
+    return forward

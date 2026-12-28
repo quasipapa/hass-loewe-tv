@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import nullcontext
-from types import SimpleNamespace
 
 import pytest
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -18,6 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.loewe import coordinator as coordinator_module
 
+from .conftest import UPTIME
 from .test_channel_lists import SAT_ARTE, SAT_ERSTE, _background, _poll, _set_up
 from .test_channel_selects import FAV_DVBT_ID, FAV_SAT_ID, _select, _state
 
@@ -28,7 +28,6 @@ SERVICE = "sensor.loewe_tv_current_service"
 RECORDINGS = "sensor.loewe_tv_scheduled_recordings"
 
 ARTE = "11. arte HD"
-UPTIME = 3600
 
 
 def _event(name: str) -> str:
@@ -47,28 +46,6 @@ def _timer(uuid: str) -> str:
 def reconnect_grace(monkeypatch, fake_tv):
     """The real grace period, which the fake_tv fixture switches off."""
     monkeypatch.setattr(coordinator_module, "RECONNECT_GRACE", 45)
-
-
-@pytest.fixture
-def clock(monkeypatch):
-    """Moves the coordinator's clock forward: clock(20) is 20 seconds later.
-
-    time.monotonic starts at UPTIME, not at the time since this computer was started,
-    which is only a minute or two in CI.
-    """
-    offset = 0.0
-    start = time.monotonic()
-
-    def forward(seconds: float) -> None:
-        nonlocal offset
-        offset += seconds
-
-    monkeypatch.setattr(
-        coordinator_module,
-        "time",
-        SimpleNamespace(time=lambda: time.time() + offset, monotonic=lambda: UPTIME + time.monotonic() - start + offset),
-    )
-    return forward
 
 
 @pytest.fixture
