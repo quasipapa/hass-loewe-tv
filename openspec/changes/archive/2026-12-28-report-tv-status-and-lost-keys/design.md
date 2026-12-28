@@ -131,3 +131,7 @@ Loewe Connect 32 on WLAN, 2026-12-28, times from the debug log:
 - **Switched off**: `standby` when the TV had accepted the key, `unreachable` with the next poll 11 s later. About two minutes after the key the TV answered again, in standby and with an expired session.
 - **Switched on from standby over WLAN**, three minutes after switching off: `starting` at once, power-on key after 30 s, `on` 46 s after the turn-on.
 - **Network drop**: about 90 s after the power-on key the TV was off the network for about a minute while it was on. After 45 s the media player went to `off` and the sensor to `unreachable`, until the TV answered again. This is the existing behaviour for drops longer than 45 s.
+- **Turned off while asleep**: `media_player.turn_off` while the sensor was `unreachable` ended without an error after 10 s, and the TV stayed off.
+- **Switched on while the TV did not answer**, two and a half minutes after switching off: the TV answered 62 s after the turn-on, and the sensor was `on` after 66 s. A longer standby, such as the hour that was planned, was not tried.
+- **Switched on while the TV had lost its WLAN login** (three times): `start_failed` after 90 s each time, and the TV was indeed off. It had to be connected to the WLAN again in its own menu.
+- **Polling does not keep the TV awake for good**: after the tests without power it answered in standby for 24 minutes, then stopped although it was polled all the time.

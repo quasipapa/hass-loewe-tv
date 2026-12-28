@@ -26,9 +26,9 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 ## 5. Checks
 
 - [x] 5.1 Run `python -m pytest -q` and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; both pass.
-- [ ] 5.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived, and record the results there and in the design:
+- [x] 5.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived, and record the results there and in the design:
   - TV on, `info` sent once with a made-up client ID, outside the integration: is the answer empty, and does the info bar stay away? (design, Risks)
-  - Switch on over WLAN after an hour in standby: `starting` at once, `on` with the picture.
+  - Switch on over WLAN from standby, also while the TV no longer answers: `starting` at once, `on` with the picture. (Planned after an hour in standby; done after a few minutes.)
   - *TV einschalten über LAN* off, or the TV without power: `start_failed` after 90 s.
   - Switch off: `standby`, then `unreachable`; how long that takes.
   - TV asleep: a dashboard button and `remote.send_command` show the error; how long that takes.
