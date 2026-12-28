@@ -109,8 +109,8 @@ Rejected:
 ## Risks / Trade-offs
 
 - [Existing scripts stop at a TV that is off] → intended. README with `continue_on_error` and a condition on the sensor; release notes; marked as breaking.
-- [The TV may act on a key although the session has expired] → the key would take effect twice. Manual check with an unknown client ID; if so, step 3 must not send again, and spec and design change before archiving.
-- [The TV may answer an unknown session as if it were valid] → the loss cannot be noticed, as today. The same check shows it.
+- [The TV may act on a key although the session has expired] → the key would take effect twice. Checked with a made-up client ID: the tested TV ignores such a key. Other models are not checked.
+- [The TV may answer an unknown session as if it were valid] → the loss cannot be noticed, as before. The tested TV does not: its answer has no content.
 - [Users take `unreachable` for a fault] → the README says that it is normal in deep standby.
 - [Error messages in rapid succession when a dashboard button is pressed repeatedly] → accepted; it is the information asked for.
 
@@ -124,6 +124,7 @@ The sensor appears after the update. After a rollback it stays as an unavailable
 
 Loewe Connect 32 on WLAN, 2026-12-28, times from the debug log:
 
+- **Key `info` with a made-up client ID, TV on**: the answer had no content, and the info bar did not appear. The TV ignores such a key, so sending it again after renewing the session cannot press it twice.
 - **No power, switched on** (three times): `starting`, then `start_failed` after 90 s.
 - **No power, key sent**: error naming the key after 3.1 s.
 - **In standby and answering, key sent**: accepted after 0.4 s, no error.
