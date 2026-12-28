@@ -96,6 +96,15 @@ Rejected:
 - *Check the session before each key*: one more request per key press.
 - *The same for `ZapToMedia` and `SetVolume`*: not part of the issue, and the polls renew the session within 10 s.
 
+### 7. The device's name comes from the device registry until the TV answers
+Found when installing the change: the coordinator learns the TV's name only from its answer, and until then the device was called like the config entry, "Loewe TV (<address>)". Existing entities keep their IDs, but a new one takes its ID from that name, for everyone who updates while the TV is in deep standby. Home Assistant already stores the last name in the device registry, so that is used first. A name of the form "Loewe TV (…)" is ignored, because it is an entry title and its address may be out of date.
+
+A device that already carries the entry's title gets its proper name with the next start or reload during which the TV answers, as before.
+
+Rejected:
+- *Storing the name in the config entry*: not there yet at the first start after the update, which is the start that matters.
+- *A fixed entity ID for the sensor*: does not fit the user's other entities.
+
 ## Risks / Trade-offs
 
 - [Existing scripts stop at a TV that is off] → intended. README with `continue_on_error` and a condition on the sensor; release notes; marked as breaking.

@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -35,6 +35,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo, format_mac
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -396,6 +397,14 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return data
 
     @property
+    def _registered_name(self) -> Optional[str]:
+        """The TV's name as Home Assistant knows it from an earlier start, for as long as the
+        TV has not answered; None if that is only an entry's default title, "Loewe TV (<host>)"."""
+        devices = dr.async_entries_for_config_entry(dr.async_get(self.hass), self._entry.entry_id)
+        name = next((d.name for d in devices if (DOMAIN, self._entry.entry_id) in d.identifiers), None)
+        return None if name and name.startswith("Loewe TV (") else name
+
+    @property
     def device_info(self) -> DeviceInfo:
         """Device registry info shared by all of this TV's entities."""
         device = self._device_info or {}
@@ -405,7 +414,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return DeviceInfo(
             identifiers={(DOMAIN, self._entry.entry_id)},
             connections={(CONNECTION_NETWORK_MAC, format_mac(mac)) for mac in macs},
-            name=self.device_name or self._entry.title or "Loewe TV",
+            name=self.device_name or self._registered_name or self._entry.title or "Loewe TV",
             manufacturer="Loewe",
             model=device.get("Chassis") or "TV",
             sw_version=device.get("SW-Version") or None,

@@ -19,10 +19,14 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 - [x] 3.2 Use it in the buttons, `loewe.channel_up` / `channel_down` and the amplifier's volume and mute keys. Verify with one test per action, one for `channel_up` on two TVs of which the first does not answer, and that `media_player.turn_off` and `remote.turn_off` succeed without an answer.
 - [x] 3.3 README: a section "When a key does not arrive" under "Remote" with the error, which actions report it, `continue_on_error` and a condition on the sensor, and that `power_on` as a key does not wake a sleeping TV while `remote.turn_on` does. Include a table of what the Status sensor can show when a key fails, and why (`unreachable`, `starting`, `start_failed`, `standby` until the next poll, `on` for up to about 45 s after the connection is lost, or longer while the TV boots), and say that the error itself does not change the sensor, so a condition on it prevents most errors but not all. Verify that the examples are valid YAML and that the table matches the `tv-status` spec.
 
-## 4. Checks
+## 4. Name of the device
 
-- [x] 4.1 Run `python -m pytest -q` and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; both pass.
-- [ ] 4.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived, and record the results there and in the design:
+- [x] 4.1 Use the name in the device registry while the TV has not answered since the start (design decision 7). Verify in `tests/test_tv_setup.py` with one test per scenario of the `tv-setup` delta, and one for a device without any name from the TV.
+
+## 5. Checks
+
+- [x] 5.1 Run `python -m pytest -q` and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; both pass.
+- [ ] 5.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived, and record the results there and in the design:
   - TV on, `info` sent once with a made-up client ID, outside the integration: is the answer empty, and does the info bar stay away? (design, Risks)
   - Switch on over WLAN after an hour in standby: `starting` at once, `on` with the picture.
   - *TV einschalten über LAN* off, or the TV without power: `start_failed` after 90 s.
