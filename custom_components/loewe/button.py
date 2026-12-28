@@ -1,3 +1,5 @@
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): an error when the TV did not accept the key.
+# Licensed under the Apache License 2.0; see LICENSE.
 """Button platform for Loewe TV."""
 
 from __future__ import annotations
@@ -10,7 +12,6 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import LoeweConfigEntry, LoeweTVCoordinator
-from .const import LOEWE_RC_CODES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,13 +77,5 @@ class LoeweTVButton(CoordinatorEntity[LoeweTVCoordinator], ButtonEntity):
 
     async def async_press(self) -> None:
         """Send the RC key associated with this button."""
-        keycode = LOEWE_RC_CODES.get(self._rc_key)
-        if keycode is None:
-            _LOGGER.error("Unknown RC key: %s", self._rc_key)
-            return
-
-        _LOGGER.debug("LoeweTV Button pressed: %s (RC %s)", self._attr_name, keycode)
-        if await self.coordinator.async_inject_rc_key(keycode):
-            _LOGGER.debug("%s command succeeded", self._attr_name)
-        else:
-            _LOGGER.warning("%s command failed", self._attr_name)
+        _LOGGER.debug("LoeweTV Button pressed: %s (%s)", self._attr_name, self._rc_key)
+        await self.coordinator.async_press_key(self._rc_key)

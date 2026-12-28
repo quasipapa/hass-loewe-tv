@@ -54,6 +54,18 @@
     }
   },
   "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "on": "On",
+          "standby": "Standby",
+          "starting": "Starting",
+          "start_failed": "Start failed",
+          "unreachable": "Unreachable"
+        }
+      }
+    },
     "select": {
       "sound_output": {
         "name": "Sound output",
@@ -69,6 +81,9 @@
     },
     "channel_not_switched": {
       "message": "The Loewe TV did not switch to {channel}."
+    },
+    "key_not_accepted": {
+      "message": "The Loewe TV did not accept the key {key}. It may be off or unreachable."
     },
     "sound_output_not_selected": {
       "message": "The Loewe TV did not switch the sound to {output}."

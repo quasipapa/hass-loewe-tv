@@ -34,7 +34,7 @@ def fake_tv(monkeypatch, aioclient_mock) -> FakeTV:
         return await tv.request(action, body, **kwargs)
 
     async def request_access(self, device_name):
-        return None
+        return await tv.request_access()
 
     async def host_mac(hass):
         return "aa:bb:cc:00:00:10"

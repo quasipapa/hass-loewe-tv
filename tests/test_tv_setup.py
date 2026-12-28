@@ -15,9 +15,12 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.helpers import device_registry as dr
 
 from custom_components.loewe.const import DOMAIN
 from custom_components.loewe.soap import LoeweSoapClient
+
+from .test_channel_lists import _restart, _set_up
 
 MAC_LAN = "aa:bb:cc:00:00:01"
 MAC_WLAN = "aa:bb:cc:00:00:02"
@@ -421,3 +424,57 @@ async def test_discovered_mac_is_logged_masked(hass, tv, caplog):
     assert "***00:02" in caplog.text
     assert MAC_WLAN not in caplog.text.lower()
     assert MAC_WLAN.replace(":", "") not in caplog.text.lower()
+
+
+# ---------- The device's name ----------
+
+def _device(hass, entry) -> dr.DeviceEntry:
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    return device
+
+
+async def test_device_keeps_its_name_after_a_restart_without_the_tv(hass, fake_tv, loewe_entry):
+    fake_tv.bodies["GetDeviceData"] = "<NetworkHostName>Loewe Connect 32</NetworkHostName>"
+    await _set_up(hass, loewe_entry)
+    assert _device(hass, loewe_entry).name == "Loewe Connect 32"
+
+    fake_tv.reachable = False
+    await _restart(hass, loewe_entry)
+
+    assert _device(hass, loewe_entry).name == "Loewe Connect 32"
+    assert hass.states.get("media_player.loewe_connect_32").name == "Loewe Connect 32"
+
+
+async def test_new_entity_is_named_after_the_tv_that_does_not_answer(hass, fake_tv, loewe_entry):
+    """An update brings a new entity while the TV is in deep standby."""
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=loewe_entry.entry_id,
+        identifiers={(DOMAIN, loewe_entry.entry_id)},
+        name="Loewe Connect 32",
+    )
+    fake_tv.reachable = False
+    await _set_up(hass, loewe_entry)
+    assert hass.states.get("sensor.loewe_connect_32_status").state == "unreachable"
+
+
+async def test_device_without_a_known_name_is_called_like_the_entry(hass, fake_tv, loewe_entry):
+    fake_tv.reachable = False
+    await _set_up(hass, loewe_entry)
+    assert _device(hass, loewe_entry).name == "Loewe TV"
+
+
+async def test_name_with_an_old_ip_address_is_not_kept(hass, fake_tv, loewe_entry):
+    fake_tv.reachable = False
+    hass.config_entries.async_update_entry(loewe_entry, title=f"Loewe TV ({HOST})")
+    await _set_up(hass, loewe_entry)
+    hass.config_entries.async_update_entry(loewe_entry, title=f"Loewe TV ({NEW_HOST})")
+    await _restart(hass, loewe_entry)
+    assert _device(hass, loewe_entry).name == f"Loewe TV ({NEW_HOST})"
+
+
+async def test_new_name_of_the_tv_is_taken_over(hass, fake_tv, loewe_entry):
+    fake_tv.bodies["GetDeviceData"] = "<NetworkHostName>Loewe Connect 32</NetworkHostName>"
+    await _set_up(hass, loewe_entry)
+    fake_tv.bodies["GetDeviceData"] = "<NetworkHostName>Lounge</NetworkHostName>"
+    await _restart(hass, loewe_entry)
+    assert _device(hass, loewe_entry).name == "Lounge"
