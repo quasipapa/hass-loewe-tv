@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log, Wake-on-LAN to the LAN and WLAN addresses, select platform, rate and limit of held keys.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): image cache option, amplifier media player option, identifiers masked in the log, Wake-on-LAN to the LAN and WLAN addresses, select platform, rate and limit of held keys.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Constants for Loewe TV integration."""
 

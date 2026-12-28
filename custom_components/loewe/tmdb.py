@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): umlaut-aware title matching, network errors told apart from no match.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): umlaut-aware title matching, network errors told apart from no match.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Programme artwork from The Movie Database (TMDB).
 

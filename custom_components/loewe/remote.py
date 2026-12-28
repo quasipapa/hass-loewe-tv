@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (fork of gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN, held keys (hold_secs), no poll right after a power-off.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): power-on over WLAN, held keys (hold_secs), no poll right after a power-off.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Remote platform for Loewe TV (to send RC keys)."""
 
