@@ -6,7 +6,7 @@ See proposal.md for the motivation; requirements are in `specs/tv-status/spec.md
 
 - The coordinator already knows whether the TV answered the last poll (`reachable`) and has a background task that waits up to 90 s for the TV after a turn-on. After the power-on key, or a channel chosen in standby, a second task polls every 3 s for about 30 s until the TV reports on. Neither is visible to entities.
 - For 60 s after the power-on key, a TV that does not answer is reported on, because it is booting.
-- The tested Loewe Connect 32 stops answering about 20 s after it was switched off. `unreachable` is therefore its normal state overnight, and cannot be told apart from a TV without power.
+- The tested Loewe Connect 32 stops answering 10 to 20 s after it was switched off, and can answer again for a while later. `unreachable` is therefore a normal state while it is off, and cannot be told apart from a TV without power.
 - Every key goes through one coordinator method, which returns `False` when the TV does not answer. The recording controls turn that into an error, the buttons into a log warning; all other callers ignore it.
 - `_safe_request` renews the session when a `Get*` request is answered without content. Commands are left out, because some answer without content on success.
 
@@ -16,9 +16,10 @@ See proposal.md for the motivation; requirements are in `specs/tv-status/spec.md
 | --- | --- | --- |
 | `InjectRCKey`, 29 answers | valid | `fcid` and `ClientId`, never empty |
 | `GetCurrentStatus` | expired, after the TV was switched on | nothing inside the response element |
+| `InjectRCKey`, `GetCurrentStatus` | client ID made up (2026-12-28) | nothing inside the response element |
 | `GetCurrentEvent`, `GetNextEvent` | valid, no programme data | also nothing inside the response element |
 
-No answer to a key with an expired session is in the logs. That it is empty like that of `GetCurrentStatus` is an assumption; the Remote API 1.0.47 does not describe expired sessions. It does say that the delivery of a key cannot be confirmed (9.4.1).
+No answer to a key with an expired session is in the logs. That it is the same as with a made-up client ID is an assumption, supported by `GetCurrentStatus` answering both alike; the Remote API 1.0.47 does not describe expired sessions. It does say that the delivery of a key cannot be confirmed (9.4.1).
 
 ## Goals / Non-Goals
 
@@ -118,3 +119,14 @@ Rejected:
 ## Migration Plan
 
 The sensor appears after the update. After a rollback it stays as an unavailable entity that can be deleted. Nothing else is stored.
+
+## Results of the manual checks
+
+Loewe Connect 32 on WLAN, 2026-12-28, times from the debug log:
+
+- **No power, switched on** (three times): `starting`, then `start_failed` after 90 s.
+- **No power, key sent**: error naming the key after 3.1 s.
+- **In standby and answering, key sent**: accepted after 0.4 s, no error.
+- **Switched off**: `standby` when the TV had accepted the key, `unreachable` with the next poll 11 s later. About two minutes after the key the TV answered again, in standby and with an expired session.
+- **Switched on from standby over WLAN**, three minutes after switching off: `starting` at once, power-on key after 30 s, `on` 46 s after the turn-on.
+- **Network drop**: about 90 s after the power-on key the TV was off the network for about a minute while it was on. After 45 s the media player went to `off` and the sensor to `unreachable`, until the TV answered again. This is the existing behaviour for drops longer than 45 s.

@@ -408,7 +408,7 @@ The media player is `off` whether the TV is in standby, starting, or cannot be r
 | `start_failed` | Start failed | The TV has not answered within 90 seconds. The state stays until the TV answers or is switched on or off from Home Assistant |
 | `unreachable` | Unreachable | The TV does not answer: it is in deep standby, or has no power or network. Home Assistant cannot tell these apart |
 
-`unreachable` is normal while the TV is off: a Loewe Connect 32 stops answering about 20 seconds after it was switched off. It can still be switched on.
+`unreachable` is normal while the TV is off: a Loewe Connect 32 stops answering 10 to 20 seconds after it was switched off. It can answer again for a while later, so the sensor may change between `standby` and `unreachable`. In both states the TV can be switched on.
 
 For example, to be told when the TV did not start:
 
