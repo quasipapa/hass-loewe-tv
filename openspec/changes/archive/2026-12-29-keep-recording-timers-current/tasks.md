@@ -30,7 +30,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 ## 5. Checks
 
 - [x] 5.1 Run `python -m pytest -q` and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; both pass.
-- [ ] 5.2 List the manual checks on a real Loewe TV in the pull request, for the maintainer to carry out before the change is archived, with debug logging on, and record the results there and in design.md:
+- [x] 5.2 List the manual checks on a real Loewe TV in the pull request, for the maintainer to carry out before the change is archived, with debug logging on, and record the results there and in design.md:
   - Start a recording on the TV, and stop it there a few minutes later: Recording follows within about 70 seconds each time.
   - Start a recording on the TV and switch the TV off from Home Assistant within 30 seconds: Recording is on within a few seconds. Record whether the log shows an answer to `GetTimerList` right after the key.
   - Stop that recording early on the TV, and switch the TV off from Home Assistant within 30 seconds: Recording is off and stays off.

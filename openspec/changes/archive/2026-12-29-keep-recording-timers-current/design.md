@@ -57,7 +57,7 @@ Rejected:
 - *Recording unknown while the TV does not answer*: the TV is silent for most of the day, and an automation that waits for "off" would never run.
 
 ### 4. Timers whose end has passed leave the list of a silent TV
-The manual check in the night to 2026-12-29 showed that the first version of this change, which kept every timer, was wrong: the TV reported a finished recording in every list until it stopped answering, so Scheduled Recordings went on counting it (see "Results of the manual checks so far"). When the TV answered again, the timer was gone from its list.
+The manual check in the night to 2026-12-29 showed that the first version of this change, which kept every timer, was wrong: the TV reported a finished recording in every list until it stopped answering, so Scheduled Recordings went on counting it (see "Results of the manual checks"). When the TV answered again, the timer was gone from its list.
 
 The step of decision 3 therefore also drops every timer whose planned end has passed. It runs with every unanswered poll, so a timer that ends later in the silence is dropped as well. A recording stopped early in the last seconds before the silence stays until its planned end.
 
@@ -84,12 +84,12 @@ Issue #39 asks to check the other times that start at 0.0:
 
 - [Decision 3 rests on a few recordings on one TV model] → the manual checks covered a longer recording in standby and one that started in deep standby. If a TV falls silent while it records, decision 3 has to be revised.
 - [The TV loses its network for more than 45 s during a recording] → Recording goes off although the TV records, and on again with the first poll it answers. An automation that cuts the TV's power after a recording should wait some minutes; the README says so.
-- [The TV may not answer the timer list right after the power-off key] → the next standby poll tries again, and otherwise decision 3 applies. It did answer both times so far, while it was recording.
+- [The TV may not answer the timer list right after the power-off key] → the next standby poll tries again, and otherwise decision 3 applies. In the manual checks it answered five times out of six, within 0.4 s, and once not at all.
 - [A repeating timer is not counted between its recording and the next time the TV answers] → accepted, see decision 4. The TV may also report the next date before it stops answering; not measured.
 - [In the 60 s after a power-on, the last data is returned unchanged] → a recording that ends in that time goes off up to a minute late.
 - [A TV without a recorder is asked every minute instead of every 5] → one short request, answered without a timer list, as today.
 
-## Results of the manual checks so far
+## Results of the manual checks
 
 On a Loewe Connect 32 (software 5.4.6.0) with the first version of this change, in the night to 2026-12-29, from the debug log:
 
@@ -102,3 +102,18 @@ On a Loewe Connect 32 (software 5.4.6.0) with the first version of this change, 
 
 - The TV reported the second recording as running 38 s before its planned start, and both until it went silent, almost five minutes after the planned end. Recording shows that, and goes off about six minutes after the planned end.
 - The TV never reported a list without the finished recording before it went silent. The first list after the silence, at 08:43:34, no longer had it. Decision 4 follows from this.
+
+With finished timers dropped (decision 4), on 2026-12-29 from 12:00 to 12:45:
+
+| Check | Result |
+| --- | --- |
+| Recording started and stopped on the TV | list empty at 12:00:29, with the recording at 12:01:38, empty at 12:02:44: both found with the next regular read |
+| Recording started, TV switched off from Home Assistant | list still empty at 12:06:44; key sent at 12:07:27, recording found in the list one second later |
+| Recording stopped, TV switched off from Home Assistant, twice | list empty 0.2 s and 0.4 s after the key was accepted (12:09:20 and 12:12:51); HTTP 500 in the next poll and silent after that |
+| Recording stopped, TV switched off with its own remote | the poll at 12:36:31 found standby and read the list, 34 s after the last read: empty. The TV did not answer the next poll |
+| Recording that runs to its end in standby (planned end 12:20) | still reported as recording at 12:23:57; last answer at 12:24:53; at 12:25:50 Recording off and Scheduled Recordings from 1 to 0 |
+| Home Assistant restarted with the TV on | both entities had their values as soon as they were set up |
+| Computer running Home Assistant restarted with the TV on | started at 12:43:09; Scheduled Recordings was 0 at 12:44:17, together with the media player. With the old start value of 0.0 the list would not have been read in the first 5 minutes |
+
+- In a first attempt at the second check the TV did not answer the timer list: Home Assistant had sent it Wake-on-LAN 0.3 s after it had accepted the power-off key, most likely because of a second tap on the power button. The list was read with the first poll the TV answered.
+- Without the reads at a switch-off, both stopped recordings would have stayed in the list: the TV was silent before the next regular read.
