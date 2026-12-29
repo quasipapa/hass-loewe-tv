@@ -164,10 +164,10 @@ The condition prevents most errors, but not all. The error itself does not chang
 - **Status**: whether the TV is on, in standby, starting, or cannot be reached (see [Status of the TV](#status-of-the-tv))
 - **Current Service**: the channel name, or the input name (e.g. HDMI 1)
 - **Current Programme**: the programme on the current channel, with start/end times, description and next programme as attributes
-- **Scheduled Recordings**: the number of recording timers on the TV's DR+ recorder; the `recordings` attribute lists each one (title, channel, start, end, `repeat` (`weekdays`, `daily`, `weekly` or `series`), whether it is recording now or in conflict, and `series_episode` for the episode timers a series recording creates), and `recording_now` is true while one is recording. Read every 5 minutes, and straight after `loewe.record`
+- **Scheduled Recordings**: the number of recording timers on the TV's DR+ recorder; the `recordings` attribute lists each one (title, channel, start, end, `repeat` (`weekdays`, `daily`, `weekly` or `series`), whether it is recording now or in conflict, and `series_episode` for the episode timers a series recording creates), and `recording_now` is true while one is recording. Read about once a minute while the TV answers, when the TV is switched off, and straight after `loewe.record`. While the TV does not answer, timers whose end has passed are left out; a repeating one is back as soon as the TV reports it again
 
 ### Binary sensors
-- **Recording**: on while the TV's DR+ recorder is recording, with the recording's `title` and `channel` as attributes
+- **Recording**: on while the TV's DR+ recorder is recording, with the recording's `title` and `channel` as attributes. It follows a recording started or stopped on the TV within about a minute, also in standby. A TV that is recording keeps answering, so this goes off when the TV has not answered for 45 seconds. A TV that loses its network during a recording looks the same: an automation that cuts the TV's power after a recording should wait until this has been off for some minutes
 
 ### Services
 - `loewe.refresh_sources`: re-read the AV inputs and channel lists from the TV right away (e.g. after a channel scan or renaming an input). Without it, the channel lists are read again at startup and about a minute after each time the TV is switched on, and the inputs at startup. Home Assistant keeps the channel lists, so they are also there after a restart while the TV is off.

@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer, recording timers read more often and at a switch-off, finished ones dropped while the TV does not answer.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -91,10 +91,11 @@ AV_NAMES_REFRESH = 60
 # it 10 to 16 s.
 CHANNEL_LISTS_DELAY = 60
 
-# Recording timers change rarely (and only from the TV's menu or our own
-# record action, which refreshes them at once), so they are polled slowly,
-# plus just after a timer is due to start or end so "recording now" is prompt.
-TIMERS_POLL_INTERVAL = 300
+# Recording timers change from the TV's menu, or from our own record action,
+# which refreshes them at once. They are read this often, plus just after a
+# timer is due to start or end, when the TV is switched off, and as soon as it
+# answers again after an unanswered poll.
+TIMERS_POLL_INTERVAL = 60
 TIMERS_EDGE_DELAY = 30
 
 # A channel's guide (a week of programmes) is read in one request and kept this long
@@ -191,7 +192,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._event_locator: Optional[str] = None
         self._event_expires = 0.0
         self._channel_changed_at = 0.0
-        self._last_on_at = 0.0
+        # Times of time.monotonic, which may have started only seconds ago: "never" is -inf
+        self._last_on_at = float("-inf")
+        self._answered_at = float("-inf")  # the TV last answered a poll
         # The latest reading of the sound outputs (None: off, or not read), by a poll or
         # after switching; entities use the one in `data`
         self._sound_outputs: Optional[dict[str, Any]] = None
@@ -207,7 +210,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.artwork: Optional[str] = None
         # Recording timers (None until read; kept while the TV is unreachable)
         self.timers: Optional[list[dict[str, Any]]] = None
-        self._timers_checked_at = 0.0
+        self._timers_checked_at = float("-inf")
         self._timers_due_at = 0.0  # wall-clock time of the next timer start/end
         # Programme guide per channel key: (fetched at, programmes)
         self._guides: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -261,6 +264,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # --- Step 1: status first (determines power/session validity).
         # _safe_request repairs the session itself if the reply comes back empty.
         status_resp = await self._safe_request("GetCurrentStatus")
+        if status_resp is None:
+            self._timers_checked_at = float("-inf")  # read them as soon as it answers again
         if status_resp is None and self.data is not None:
             if time.monotonic() - self._power_on_at < POWER_ON_GRACE:
                 # Asked to power on and now off the network: it is booting
@@ -281,6 +286,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._reachable = False
             self._was_on = False  # answering again, it has been switched on
             self._clear_now_playing()
+            if time.monotonic() - self._answered_at >= RECONNECT_GRACE:
+                self._drop_finished_timers()
             return {
                 "status": {"ha_state": MediaPlayerState.OFF},
                 "playback": {},
@@ -297,12 +304,14 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.info("Loewe TV at %s is responding again", self.soap.host)
             self._reachable = True
         self._start_failed = False
+        self._answered_at = time.monotonic()
 
         status = parsers.parse_status(status_resp)
         if not status:
             raise UpdateFailed("Loewe TV returned an empty status, even after re-pairing")
         is_on = status.get("ha_state") == MediaPlayerState.ON
         switched_on = is_on and not self._was_on
+        switched_off = self._was_on and not is_on
         if is_on:
             self._last_on_at = time.monotonic()
             if switched_on:
@@ -324,9 +333,11 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._schedule_channel_lists_read()
             await self._async_retry_av_names()
 
-        # Timers are readable in standby too
+        # Timers are readable in standby too, but unless it is recording, the TV
+        # stops answering soon after it was switched off
         if (
-            time.monotonic() - self._timers_checked_at >= TIMERS_POLL_INTERVAL
+            switched_off
+            or time.monotonic() - self._timers_checked_at >= TIMERS_POLL_INTERVAL
             or (self._timers_due_at and time.time() >= self._timers_due_at)
         ):
             await self.async_refresh_timers()
@@ -725,6 +736,17 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_set_updated_data(
             {**data, "device": device, "channel": None, "event": {}, "next_event": {}, "artwork": None}
         )
+        if self._entry:
+            self._entry.async_create_background_task(
+                self.hass, self._async_read_timers_at_switch_off(), "loewe_timers_at_switch_off"
+            )
+
+    async def _async_read_timers_at_switch_off(self) -> None:
+        """Read the timers while the TV still answers, without waiting for the next poll."""
+        await self.async_refresh_timers()
+        if self.data is not None:
+            self.data = {**self.data, "timers": self.timers}
+            self.async_update_listeners()
 
     async def async_power_off(self) -> bool:
         """Put the TV into standby with the discrete power-off key.
@@ -1368,6 +1390,20 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if edge is not None and edge + TIMERS_EDGE_DELAY > now
         ]
         self._timers_due_at = min(edges, default=0.0)
+
+    def _drop_finished_timers(self) -> None:
+        """What is left of the last known timers while the TV is silent.
+
+        None is recording: a TV that records keeps answering, also in standby.
+        It goes silent without a list that leaves out the recording it has just
+        finished, so timers whose end has passed are dropped here.
+        """
+        now = time.time()
+        self.timers = self.timers and [
+            {**timer, "attributes": timer["attributes"] & ~parsers.TIMER_ATTR_RECORDING}
+            for timer in self.timers
+            if timer["end"] is None or timer["end"] > now
+        ]
 
     async def _async_events_from_guide(
         self, channel: dict[str, str]
