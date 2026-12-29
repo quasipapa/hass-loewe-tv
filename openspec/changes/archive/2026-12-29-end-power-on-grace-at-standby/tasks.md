@@ -17,7 +17,7 @@ Failing test first, then the code. The tests use the `fake_tv`, `loewe_entry` an
 
 - [x] 3.1 Extend the "Modified in 2026 by quasipapa …" line of `coordinator.py`. Verify that every other changed file has its notice or copyright line.
 - [x] 3.2 Run `python -m pytest -q` and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; both pass.
-- [ ] 3.3 List the manual checks on a real Loewe TV in the pull request, for the maintainer to carry out before the change is archived, with debug logging on, and record the results there and in design.md:
+- [x] 3.3 List the manual checks on a real Loewe TV in the pull request, for the maintainer to carry out before the change is archived, with debug logging on, and record the results there and in design.md:
   - Switch the TV on from Home Assistant and off with its own remote less than 25 seconds later: once the media player is `off`, it stays `off` for two minutes, and Status goes from `standby` to `unreachable`. If no poll finds the TV in standby, repeat the check.
   - Switch the TV on from Home Assistant from standby: the media player shows it as on while it starts, without going back to `off`.
   - Switch the TV off from Home Assistant and on again about 5 seconds later: once the media player shows it as on, it stays so.

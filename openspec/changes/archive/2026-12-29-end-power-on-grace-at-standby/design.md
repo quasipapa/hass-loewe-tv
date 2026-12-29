@@ -44,3 +44,16 @@ Rejected:
 - [The TV is switched off and on again from Home Assistant within a few seconds, and still reports on for a moment after the second key, then standby, then starts] → shown as off until it answers. Rare, and right again with the next answered poll.
 - [A TV that reports standby for a moment while it starts, after it has reported on] → shown as off until it answers. Not seen in the logs so far.
 - [Status changes to `unreachable` with a single unanswered poll after standby] → this is what the spec says and what already happens once the TV has been off for 45 s.
+
+## Results of the manual checks
+
+On a Loewe Connect 32 on 2026-12-29 from 13:34 to 13:41, from the debug log and the entities' states:
+
+| Check | Result |
+| --- | --- |
+| Switched on from Home Assistant out of deep standby | Wake-on-LAN at 13:34:38, standby at 13:35:24, key sent, on at 13:35:27; on in every poll until the switch-off 23 s later. The TV did not drop off the network while it started |
+| Switched off from Home Assistant and on again 5 s later | off at 13:35:51, standby and second key at 13:35:56, on at 13:35:59 and in the next poll at 13:36:13; switched off again at 13:36:15 |
+| Switched on from Home Assistant, off with its own remote | key at 13:38:16, on at 13:38:19, standby at 13:38:30: media player and remote off, Status `standby`. No valid answer from 13:38:41 on, 25 s after the key: Status `unreachable`, and the media player and the remote stayed off for the following two minutes |
+
+- In the third check the polls that ended at 13:38:41 and 13:39:00 fell into the 60 s after the key. Before this change they would have shown the TV as on again.
+- In the second check no poll found the TV in standby after the second key; the TV reported on 3 s later. The case behind decision 1 is therefore covered by the automated test only.
