@@ -40,6 +40,10 @@ While the TV is off and Home Assistant is not starting it, the sensor SHALL be `
 - **WHEN** Home Assistant starts and the TV does not answer
 - **THEN** the sensor is `unreachable`
 
+#### Scenario: TV stops answering shortly after it was on
+- **WHEN** the TV is on, is switched off with its own remote, reports standby in one poll, and does not answer the next poll 10 seconds later
+- **THEN** the sensor is `standby` after the first of these polls and `unreachable` after the second
+
 ### Requirement: Starting is shown from the turn-on until the TV is on
 When Home Assistant switches the TV on, the sensor SHALL be `starting` from then until the TV is shown as on, the start fails, or the TV is switched off from Home Assistant. This applies to `media_player.turn_on`, `remote.turn_on` and a channel chosen in standby.
 

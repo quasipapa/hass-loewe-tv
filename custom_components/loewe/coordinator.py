@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer, recording timers read more often and at a switch-off, finished ones dropped while the TV does not answer.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer, recording timers read more often and at a switch-off, finished ones dropped while the TV does not answer, a TV that has reported standby stays off when it stops answering.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -59,6 +59,7 @@ _LOGGER = logging.getLogger(__name__)
 # keeps its state through a drop of up to RECONNECT_GRACE. A TV that is switched
 # off can stop answering too, within about 20 s and without ever reporting
 # standby, so there is no such grace for as long after a power-off from here.
+# Once it has gone from on to standby, neither applies any more.
 RECONNECT_GRACE = 45
 POWER_ON_GRACE = 60
 
@@ -320,6 +321,13 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # AV_NAMES_RETRY after it came on
                 self._av_names_attempts = 0
                 self._av_names_checked_at = time.monotonic()
+        else:
+            # Not answering after this, the TV is off. If it has not been on since the
+            # power-on key, it is still to start, and only then POWER_ON_GRACE goes on
+            # (_was_on cannot tell: a power-off from here leaves it as it was).
+            if self._last_on_at > self._power_on_at:
+                self._power_on_at = float("-inf")
+            self._last_on_at = float("-inf")
         self._was_on = is_on
 
         # After status is valid, ensure we have sources and channels
