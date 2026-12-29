@@ -64,7 +64,7 @@ How this project is developed (specs with [OpenSpec](https://github.com/Fission-
 - `num_repeats`, `delay_secs` and `hold_secs` are supported (see [Holding a key](#holding-a-key))
 
 #### Switching off
-After `turn_off` (remote or media player) or the key `power_off`, all entities show the TV as off as soon as it has accepted the key: no channel, no programme. After the key `power`, which toggles, or the TV's own remote, it can take up to about 45 seconds, because a TV that stops answering might only have lost its network connection for a moment.
+After `turn_off` (remote or media player) or the key `power_off`, all entities show the TV as off as soon as it has accepted the key: no channel, no programme. After the key `power`, which toggles, or the TV's own remote, it can take up to about 45 seconds, because a TV that stops answering might only have lost its network connection for a moment. In the first minute after switching the TV on from Home Assistant, it can take up to about a minute, because the TV might still be starting.
 
 #### Key names
 

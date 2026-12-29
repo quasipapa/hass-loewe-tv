@@ -371,6 +371,77 @@ async def test_tv_still_on_for_a_moment_is_off_with_the_first_unanswered_poll(
         _assert_off(hass)
 
 
+# ---------- A TV that has gone from on to standby stays off ----------
+
+async def _own_remote_off(hass, fake_tv, coordinator) -> None:
+    """Switched off with the TV's own remote; a poll finds it in standby."""
+    fake_tv.power = "idle"
+    await _poll(hass, coordinator)
+    _assert_off(hass)
+
+
+async def _stays_off_unanswered(hass, fake_tv, coordinator, clock) -> None:
+    fake_tv.reachable = False
+    for seconds in (11, 19, 19, 10):
+        clock(seconds)
+        await _poll(hass, coordinator)
+        _assert_off(hass)
+
+
+async def test_own_remote_shortly_after_a_power_on(hass, fake_tv, watching, clock):
+    await _own_remote_off(hass, fake_tv, watching)
+    clock(100)
+    await _call(hass, "media_player.turn_on", PLAYER)
+    await _background(hass)
+    _assert_shows_arte(hass)
+
+    clock(25)
+    await _own_remote_off(hass, fake_tv, watching)
+    await _stays_off_unanswered(hass, fake_tv, watching, clock)
+
+
+async def test_own_remote_shortly_after_a_channel_chosen_in_standby(hass, fake_tv, watching, clock):
+    await _own_remote_off(hass, fake_tv, watching)
+    clock(100)
+    await _select(hass, FAV_SAT_ID, ARTE)
+    await _background(hass)
+    _assert_shows_arte(hass)
+
+    clock(25)
+    await _own_remote_off(hass, fake_tv, watching)
+    await _stays_off_unanswered(hass, fake_tv, watching, clock)
+
+
+async def test_standby_reported_after_the_power_on_key(hass, fake_tv, watching, clock, monkeypatch):
+    """Off and on again between two polls: the standby that follows is the one before the start."""
+    await _player_off(hass)
+    clock(5)
+    monkeypatch.setattr(fake_tv, "_switch_on", lambda: None)  # takes the key, still in standby
+    await _call(hass, "media_player.turn_on", PLAYER)
+    await _background(hass)
+    _assert_off(hass)
+
+    fake_tv.reachable = False
+    for _ in range(3):
+        clock(10)
+        await _poll(hass, watching)
+        assert _state(hass, PLAYER) == "on"
+
+
+async def test_switched_on_from_home_assistant_after_its_own_remote(hass, fake_tv, watching, clock):
+    await _own_remote_off(hass, fake_tv, watching)
+    clock(10)
+    fake_tv.boot_checks = 4  # the follow-up's check and the three polls below
+    await _call(hass, "media_player.turn_on", PLAYER)
+    await _background(hass)
+    assert _state(hass, PLAYER) == "on"
+
+    for _ in range(3):
+        clock(10)
+        await _poll(hass, watching)
+        assert _state(hass, PLAYER) == "on"
+
+
 # ---------- A TV that reports on after the power-off is shown as on ----------
 
 @pytest.mark.parametrize("on_power_off", ["standby", "silent"])

@@ -121,6 +121,23 @@ async def test_standby_then_unreachable(hass, fake_tv, loewe_entry):
     assert _state(hass, STATUS) == "standby"
 
 
+async def test_unreachable_shortly_after_it_was_on(hass, fake_tv, loewe_entry, clock, monkeypatch):
+    """Switched off with its own remote: standby in one poll, no answer to the next."""
+    monkeypatch.setattr(coordinator_module, "RECONNECT_GRACE", 45)
+    coordinator = await _set_up(hass, loewe_entry)
+    assert _state(hass, STATUS) == "on"
+
+    fake_tv.power = "idle"
+    clock(10)
+    await _poll(hass, coordinator)
+    assert _state(hass, STATUS) == "standby"
+
+    fake_tv.reachable = False
+    clock(10)
+    await _poll(hass, coordinator)
+    assert _state(hass, STATUS) == "unreachable"
+
+
 async def test_switched_off_together_with_the_media_player(hass, fake_tv, loewe_entry, history):
     await _set_up(hass, loewe_entry)
     polls = fake_tv.count("GetCurrentStatus")
