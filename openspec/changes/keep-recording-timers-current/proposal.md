@@ -15,13 +15,14 @@ Automations that wait for the end of a recording, for example to cut the TV's po
 - **Recording follows the TV within about a minute** while the TV answers, also in standby. So do the `recording_now` and `recordings` attributes of Scheduled Recordings.
 - **The timers are read once more when the TV is switched off**, from Home Assistant or with its own remote, because the TV may stop answering within seconds.
 - **Recording goes off when the TV has not answered for 45 seconds.** A TV that is recording keeps answering, also in standby; one that is silent has finished.
+- **Timers whose end has passed no longer count while the TV is silent.** The TV stops answering without reporting a list that leaves out the recording it has just finished, so Scheduled Recordings would count it until the TV answers the next time.
 - **The timers are read with the first poll the TV answers** after it was silent, so Recording is right again at once after a network drop.
 - **The same after a start of Home Assistant**, however recently the computer was started.
 
 Out of scope:
 
 - The poll interval of 10 seconds, which stays.
-- The number in Scheduled Recordings while the TV does not answer: it stays the last one the TV reported, as before.
+- Working out the next date of a repeating timer while the TV does not answer: it is back in the list as soon as the TV reports it.
 - Telling a network drop during a recording from its end: **Recording** is off in both cases until the TV answers again.
 - Changing or cancelling timers, which the TV's API does not offer.
 
@@ -32,7 +33,7 @@ Out of scope:
 
 ### Modified Capabilities
 
-None. `power-off` already says that Scheduled Recordings keeps its number after a power-off; that stays true.
+None. `power-off` already says that Scheduled Recordings keeps its number after a power-off; that stays true for timers that are still to come.
 
 ## Impact
 

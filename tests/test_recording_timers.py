@@ -25,7 +25,9 @@ RECORDING = "binary_sensor.loewe_tv_recording"
 SCHEDULED = "sensor.loewe_tv_scheduled_recordings"
 
 
-def _timer(title: str = "Tatort", *, recording: bool = False, ends_in: int = 5400) -> str:
+def _timer(
+    title: str = "Tatort", *, recording: bool = False, ends_in: int = 5400, recording_type: int = 1
+) -> str:
     """A timer as in GetTimerList; one that is recording has started 10 minutes ago."""
     now = int(time.time())
     start = now - 600 if recording else now + 86400
@@ -33,6 +35,7 @@ def _timer(title: str = "Tatort", *, recording: bool = False, ends_in: int = 540
     return (
         f"<ResultTimerList><EntryUuid>{title}</EntryUuid><EntryTitle>{title}</EntryTitle>"
         f"<SourceName>arte HD</SourceName><Start>{start}</Start><End>{end}</End>"
+        f"<RecordingType>{recording_type}</RecordingType>"
         f"<Attributes>{0x80 if recording else 0}</Attributes></ResultTimerList>"
     )
 
@@ -227,6 +230,69 @@ async def test_network_drop_while_the_tv_is_on(hass, fake_tv, recording, clock):
     await _poll(hass, recording)
     assert _state(hass, PLAYER) == "off"
     _assert_recording(hass, False, scheduled=1)
+
+
+# ---------- Timers that are over do not count while the TV is silent ----------
+
+def _titles(hass) -> list[str]:
+    return [timer["title"] for timer in hass.states.get(SCHEDULED).attributes["recordings"]]
+
+
+@pytest.mark.parametrize("recording_type", [1, 0x4], ids=["one-off", "daily"])
+async def test_finished_recording_leaves_the_list(
+    hass, fake_tv, recording_in_standby, clock, recording_type
+):
+    """The TV reports it as recording until it goes silent, minutes after the planned end."""
+    _set_timers(
+        fake_tv,
+        _timer(recording=True, ends_in=-120, recording_type=recording_type),
+        _timer("Karambolage"),
+    )
+    clock(60)
+    await _poll(hass, recording_in_standby)
+    _assert_recording(hass, True, scheduled=2)
+
+    fake_tv.reachable = False
+    clock(40)
+    await _poll(hass, recording_in_standby)
+    _assert_recording(hass, True, scheduled=2)
+    clock(10)
+    await _poll(hass, recording_in_standby)
+    _assert_recording(hass, False, scheduled=1)
+    assert _titles(hass) == ["Karambolage"]
+
+
+async def test_timer_ends_while_the_tv_is_silent(hass, fake_tv, idle, clock):
+    """It was never seen recording, for example because the TV has no power."""
+    _set_timers(fake_tv, _timer("Tatort"), _timer("Karambolage", recording=True, ends_in=600))
+    clock(60)
+    await _poll(hass, idle)
+    fake_tv.reachable = False
+    clock(60)
+    await _poll(hass, idle)
+    _assert_recording(hass, False, scheduled=2)
+
+    clock(600)
+    await _poll(hass, idle)
+    assert _titles(hass) == ["Tatort"]
+    clock(86400 + 5400)
+    await _poll(hass, idle)
+    _assert_recording(hass, False, scheduled=0)
+
+
+async def test_the_tvs_list_counts_again_once_it_answers(hass, fake_tv, recording_in_standby, clock):
+    _set_timers(fake_tv, _timer(recording=True, ends_in=-120))
+    clock(60)
+    await _poll(hass, recording_in_standby)
+    fake_tv.reachable = False
+    clock(45)
+    await _poll(hass, recording_in_standby)
+    _assert_recording(hass, False, scheduled=0)
+
+    fake_tv.reachable = True
+    clock(10)
+    await _poll(hass, recording_in_standby)
+    _assert_recording(hass, True, scheduled=1)
 
 
 # ---------- The timers are read with the first poll the TV answers ----------

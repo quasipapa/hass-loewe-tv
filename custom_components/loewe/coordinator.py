@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer, recording timers read more often and at a switch-off.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer, recording timers read more often and at a switch-off, finished ones dropped while the TV does not answer.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -287,7 +287,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._was_on = False  # answering again, it has been switched on
             self._clear_now_playing()
             if time.monotonic() - self._answered_at >= RECONNECT_GRACE:
-                self._end_recordings()
+                self._drop_finished_timers()
             return {
                 "status": {"ha_state": MediaPlayerState.OFF},
                 "playback": {},
@@ -1391,11 +1391,18 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
         self._timers_due_at = min(edges, default=0.0)
 
-    def _end_recordings(self) -> None:
-        """No timer is recording any more: a TV that records keeps answering, also in standby."""
+    def _drop_finished_timers(self) -> None:
+        """What is left of the last known timers while the TV is silent.
+
+        None is recording: a TV that records keeps answering, also in standby.
+        It goes silent without a list that leaves out the recording it has just
+        finished, so timers whose end has passed are dropped here.
+        """
+        now = time.time()
         self.timers = self.timers and [
             {**timer, "attributes": timer["attributes"] & ~parsers.TIMER_ATTR_RECORDING}
             for timer in self.timers
+            if timer["end"] is None or timer["end"] > now
         ]
 
     async def _async_events_from_guide(

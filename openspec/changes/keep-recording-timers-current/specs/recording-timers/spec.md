@@ -53,11 +53,11 @@ When the TV has accepted a power-off key from Home Assistant, the timers SHALL b
 - **THEN** Recording is on within a few seconds of the switch-off
 
 ### Requirement: A TV that stops answering is no longer recording
-When the TV has answered no poll for 45 seconds, Recording SHALL be off, and `recording_now` and every `recording` in the attributes of Scheduled Recordings SHALL be false. Until then they SHALL stay as they were. The number in Scheduled Recordings SHALL stay as the TV last reported it.
+When the TV has answered no poll for 45 seconds, Recording SHALL be off, and `recording_now` and every `recording` in the attributes of Scheduled Recordings SHALL be false. Until then they SHALL stay as they were.
 
 #### Scenario: Recording over, TV silent
 - **WHEN** the TV is in standby, Recording is on, and the TV does not answer any more
-- **THEN** Recording is off with the first unanswered poll 45 seconds or more after the last answered one, `recording_now` is false, and Scheduled Recordings keeps its number
+- **THEN** Recording is off with the first unanswered poll 45 seconds or more after the last answered one, and `recording_now` is false
 
 #### Scenario: Single missed poll
 - **WHEN** the TV is in standby, Recording is on, and the TV leaves polls unanswered for 20 seconds and then answers again, still recording
@@ -65,7 +65,34 @@ When the TV has answered no poll for 45 seconds, Recording SHALL be off, and `re
 
 #### Scenario: Recording in standby on a real TV (manual)
 - **WHEN** a real Loewe TV is switched off during a recording, and the recording then runs to its end
-- **THEN** Recording stays on until the end and is off within about two minutes after it
+- **THEN** Recording stays on until the TV stops answering, and is off within about a minute after that
+
+### Requirement: Timers that are over do not count while the TV is silent
+When the TV has answered no poll for 45 seconds, Scheduled Recordings SHALL leave out every timer whose end has passed, repeating timers included, from its number and its `recordings`. The other timers SHALL stay as the TV last reported them. Once the TV answers again, its own list alone SHALL count.
+
+#### Scenario: Recording finished in standby
+- **WHEN** the TV has one timer that it reports as recording after its planned end and one for a later day, and then does not answer any more
+- **THEN** Scheduled Recordings is 1 with the first unanswered poll 45 seconds or more after the last answered one, and lists only the later timer
+
+#### Scenario: Timer ends while the TV does not answer
+- **WHEN** the TV has not answered for more than 45 seconds and the end of one of its timers passes
+- **THEN** Scheduled Recordings leaves that timer out with the next poll
+
+#### Scenario: Recording not over yet
+- **WHEN** the TV stops answering before the planned end of a recording
+- **THEN** Scheduled Recordings keeps its number until that end has passed
+
+#### Scenario: Repeating timer
+- **WHEN** the TV stops answering after a daily timer has recorded, and has last reported that timer with the end that has passed
+- **THEN** Scheduled Recordings leaves the timer out until the TV reports it again
+
+#### Scenario: TV answers again
+- **WHEN** Scheduled Recordings has left out a timer whose end has passed, and the TV answers again and still reports that timer
+- **THEN** Scheduled Recordings counts it after that poll
+
+#### Scenario: Recording finished on a real TV (manual)
+- **WHEN** a recording runs to its end on a real Loewe TV in standby
+- **THEN** Scheduled Recordings no longer counts it once Recording has gone off
 
 ### Requirement: The timers are read with the first poll the TV answers
 The timers SHALL be read with the first poll that the TV answers after a start of Home Assistant, however recently the computer running Home Assistant was started, and with the first one it answers after an unanswered poll.
