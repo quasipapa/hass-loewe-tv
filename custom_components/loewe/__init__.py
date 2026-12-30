@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log, stored channel lists, channel up/down report a lost key.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): options applied on change, image caches flushed at shutdown, identifiers masked in the log, stored channel lists, channel up/down report a lost key, dashboard card.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Loewe TV integration for Home Assistant."""
 from __future__ import annotations
@@ -28,6 +28,7 @@ from .const import (
 )
 from .coordinator import REPEAT_DAYS, LoeweConfigEntry, LoeweTVCoordinator, channel_store
 from . import redact
+from .card import async_register_card
 from .network import async_get_device_mac
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,6 +98,7 @@ async def _async_on_each(
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up Loewe TV integration (YAML not supported) and its services."""
+    await async_register_card(hass)
 
     async def handle_channel_up(call: ServiceCall) -> None:
         """Handle channel up service call."""

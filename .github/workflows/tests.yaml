@@ -24,5 +24,24 @@ jobs:
       - name: Install test dependencies
         run: pip install -r requirements_test.txt
 
+      # Playwright's version decides which Chromium it needs
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements_test.txt') }}
+
+      - name: Install Chromium for the dashboard card's tests
+        run: python -m playwright install --only-shell chromium
+
+      # On all cores (pytest-xdist comes with pytest-homeassistant): most of the
+      # time goes into the browser tests
       - name: Run tests
-        run: python -m pytest -q -p no:cacheprovider
+        run: python -m pytest -q -p no:cacheprovider -n auto
+
+      - name: Keep screenshots of failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: ignore

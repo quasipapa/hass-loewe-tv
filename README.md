@@ -19,6 +19,7 @@ Custom integration for **Loewe Bild / SL420-era TVs** using the Loewe Remote API
 The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, the media player, the remote, the sensors, the guide and the recording timers all come from his project. Thank you, Barry, for working all of that out and for publishing it under an open licence. This project started as a fork of his and builds on it. You can [support Barry](#about-the-original-integration) with a coffee.
 
 ### What this project adds
+- **Remote control card** for dashboards: comes with the integration, needs no other cards and no YAML (see [Remote control card](#remote-control-card)).
 - **TVs with more than one channel list** (e.g. DVB-T and satellite): the current programme is shown for every list, and the media browser shows Favourites, All channels and the Guide per list.
 - **Programme artwork without an account**: TVmaze, with TMDB optional.
 - **Pictures in the media browser**: channel logos in the channel lists and favourites, programme pictures in the Guide, logos fitted to the browser's tiles.
@@ -43,6 +44,9 @@ How this project is developed (specs with [OpenSpec](https://github.com/Fission-
 ---
 
 ## Features
+
+### Dashboard card
+- **Loewe TV remote**: the TV's remote control as a card, with channels, volume, programme, all keys and inputs (see [Remote control card](#remote-control-card))
 
 ### Media Player
 - Power on/off (Wake-on-LAN + RC key; see [Switching on from standby](#switching-on-from-standby))
@@ -73,7 +77,7 @@ Key names for `remote.send_command` (case-insensitive), or any numeric l2700 key
 | Group | Keys |
 |---|---|
 | Power | `power` (toggle), `power_on`, `power_off` |
-| Navigation | `up`, `down`, `left`, `right`, `ok`, `menu`, `back`, `end` (exit), `media` (home), `info` |
+| Navigation | `up`, `down`, `left`, `right`, `ok`, `menu`, `back`, `end` (one step back), `media` (home), `info` |
 | Volume / channels | `vol_up`, `vol_down`, `mute`, `prog_up`, `prog_down`, `0`–`9` |
 | Colour keys | `red`, `green`, `yellow`, `blue` |
 | TV features | `epg`, `epg_star`, `ttx`, `recordings` (DR+ archive), `timer`, `tv_mode`, `radio_mode`, `radio`, `pip`, `pip_hash`, `pic`, `sound`, `aspect` |
@@ -82,7 +86,7 @@ Key names for `remote.send_command` (case-insensitive), or any numeric l2700 key
 
 While the TV plays through an amplifier over HDMI (ARC/CEC), the TV passes `vol_up`, `vol_down` and `mute` on to it (see [External amplifier](#external-amplifier)).
 
-Aliases: `volume_up`/`volume_down`, `channel_up`/`channel_down`, `guide` (epg), `select`/`enter` (ok), `home` (media), `exit` (end), `text`/`teletext` (ttx), `on_off` (power), `dr_archive` (recordings).
+Aliases: `volume_up`/`volume_down`, `channel_up`/`channel_down`, `guide` (epg), `select`/`enter` (ok), `home` (media), `exit` (end, one step back), `text`/`teletext` (ttx), `on_off` (power), `dr_archive` (recordings).
 
 ```yaml
 action: remote.send_command
@@ -332,6 +336,8 @@ response_variable: guide
 
 ## Installation
 
+Needs Home Assistant 2024.7 or newer.
+
 ### Marketplace (recommended)
 For Home Assistant 2026.11 or newer, where the built-in [Marketplace](https://www.home-assistant.io/integrations/marketplace/) replaces HACS.
 
@@ -502,92 +508,71 @@ actions:
 
 ---
 
-## Dashboard example
+## Remote control card
 
-A remote control card that brings the media player and remote together, with the programme
-artwork filling the card behind the controls. It uses three popular frontend cards, all installable
-from the Marketplace (or HACS):
+The card **Loewe TV remote** comes with the integration and works as the TV's remote control on a phone, tablet or notebook.
 
-- [mini-media-player](https://github.com/kalkih/mini-media-player): power, volume, source and now playing
-- [Universal Remote Card](https://github.com/Nerwyn/android-tv-card): the keys
-- [card-mod](https://github.com/thomasloven/lovelace-card-mod): the artwork background (`custom:mod-card`)
+| Phone | Tablet or notebook |
+|---|---|
+| <img src="images/remote-control-card-phone.png" alt="The card on a phone: one column with the channel drop-down, volume, programme and all keys" width="300"> | <img src="images/remote-control-card-wide.png" alt="The card on a wide screen: three columns, with inputs, digits and extras visible" width="560"> |
 
-Replace `lounge_tv` with your own entity names (it appears three times).
+### Adding the card
+1. Open a dashboard and select **Edit dashboard**, then **Add card**.
+2. Search for `Loewe` under **By card** and choose **Loewe TV remote**.
+3. The TV is already selected. Select **Save**.
+
+Right after the integration was installed for the first time, reload the page in the browser or close and open the app: a page that was already open does not know the card yet.
+
+### What it shows
+- **Power**, the channel's logo and a **drop-down list of channels**
+- **Volume**: a slider, or volume keys while an amplifier without its own media player plays the sound (see [External amplifier](#external-amplifier)); mute; and, if the TV lists an amplifier, a switch between the TV speakers and the amplifier
+- **Programme**: title and description. On a phone the description is shortened; press it to read all of it
+- **D-pad** with volume keys on the left and channel keys on the right; **back** (one step back), **menu**, **home**, **info** and **EPG**; the **colour keys**
+- **Playback keys**, for recordings and live TV. While a recording plays, they move up to the programme
+- **Inputs**, **digits** and **extras** (teletext, recordings, timer, record, picture, sound, aspect, PiP, TV, radio). On a phone each opens in a popup
+
+The card arranges itself by its own width: one column below 600 pixels, two from 600 and three from 900.
+
+**Holding a key:** hold a volume or cursor key to keep the volume or the cursor moving, for 10 seconds at most. After you let go, the TV can still move up to three steps.
+
+### Options
+All options are in the card's form. In YAML:
 
 ```yaml
-type: custom:mod-card
-card_mod:
-  style: |
-    {% set tv = 'media_player.lounge_tv' %}
-    {# Optional: TV inputs whose artwork comes from another media player, e.g. {'HDMI 1': 'media_player.apple_tv'} #}
-    {% set inputs = {} %}
-    {% set pic = state_attr(inputs.get(state_attr(tv, 'source')) or tv, 'entity_picture') %}
-    ha-card { position: relative; overflow: hidden; background: var(--card-background-color); }
-    ha-card > * { position: relative; z-index: 1;
-      --ha-card-background: transparent; --ha-card-border-width: 0; --ha-card-box-shadow: none;
-      {% if pic %}
-      --primary-text-color: #fff; --secondary-text-color: #eee; --paper-item-icon-color: #eee;
-      --pad-color: #fff; --pad-ring: rgba(255,255,255,.35); --pad-centre: rgba(255,255,255,.25);
-      text-shadow: 0 1px 3px rgba(0,0,0,.9);
-      {% endif %} }
-    {% if pic %}
-    ha-card::before { content: ''; position: absolute; inset: 0;
-      background: linear-gradient(rgba(0,0,0,.30), rgba(0,0,0,.45)), url('{{ pic }}') center / cover; }
-    {% endif %}
-card:
-  type: vertical-stack
-  cards:
-    - type: custom:mini-media-player
-      entity: media_player.lounge_tv
-      artwork: none          # the artwork is the card background instead
-      info: scroll
-      source: icon
-      volume_stateless: true
-    - type: custom:universal-remote-card
-      platform: Generic Remote
-      remote_id: remote.lounge_tv
-      rows:
-        - [back, home, menu, recordings]
-        - [circlepad]
-        - [channel_down, guide, info, channel_up]
-        - [red, green, yellow, blue]
-      custom_actions:
-        - type: circlepad
-          name: circlepad
-          tap_action: {action: key, key: ok}
-          up: {icon: mdi:chevron-up, tap_action: {action: key, key: up}, hold_action: {action: repeat}}
-          down: {icon: mdi:chevron-down, tap_action: {action: key, key: down}, hold_action: {action: repeat}}
-          left: {icon: mdi:chevron-left, tap_action: {action: key, key: left}, hold_action: {action: repeat}}
-          right: {icon: mdi:chevron-right, tap_action: {action: key, key: right}, hold_action: {action: repeat}}
-          # see-through d-pad so the artwork shows behind it: white over artwork,
-          # the theme's colours (readable in light and dark mode) without
-          styles: |
-            :host(remote-circlepad) { width: 250px; --icon-size: min(48px, 12vw);
-              --icon-color: var(--pad-color, var(--primary-text-color)); }
-            .circlepad { background: transparent; outline: 2px solid var(--pad-ring, var(--divider-color)); }
-            #center::part(button) { background: var(--pad-centre, var(--secondary-background-color)); outline: none; }
-        - {type: button, name: back, icon: mdi:keyboard-backspace, tap_action: {action: key, key: end}}
-        - {type: button, name: home, icon: mdi:home, tap_action: {action: key, key: media}}
-        - {type: button, name: menu, icon: mdi:menu, tap_action: {action: key, key: menu}}
-        - {type: button, name: recordings, icon: mdi:filmstrip-box-multiple, tap_action: {action: key, key: recordings}}
-        - {type: button, name: channel_down, icon: mdi:minus-box, tap_action: {action: key, key: prog_down}}
-        - {type: button, name: guide, icon: mdi:television-guide, tap_action: {action: key, key: epg}}
-        - {type: button, name: info, icon: mdi:information-outline, tap_action: {action: key, key: info}}
-        - {type: button, name: channel_up, icon: mdi:plus-box, tap_action: {action: key, key: prog_up}}
-        - {type: button, name: red, icon: mdi:square-rounded, tap_action: {action: key, key: red}, styles: ":host { --icon-color: #d32f2f; }"}
-        - {type: button, name: green, icon: mdi:square-rounded, tap_action: {action: key, key: green}, styles: ":host { --icon-color: #388e3c; }"}
-        - {type: button, name: yellow, icon: mdi:square-rounded, tap_action: {action: key, key: yellow}, styles: ":host { --icon-color: #fbc02d; }"}
-        - {type: button, name: blue, icon: mdi:square-rounded, tap_action: {action: key, key: blue}, styles: ":host { --icon-color: #1976d2; }"}
+type: custom:loewe-remote-card
+entity: media_player.lounge_tv
+channels: select.lounge_tv_favourites_satellite
+inputs:
+  - TV
+  - Apple TV
+elements:
+  - power
+  - volume
+  - programme
+  - dpad
+  - navigation
+  - inputs
 ```
 
-The background follows whatever the TV shows: on a TV channel, the programme artwork when
-[Programme artwork](#programme-artwork) is set up. On an HDMI input the TV itself knows only the input,
-so to show the artwork of the box plugged into it (Apple TV, Sky, a games console…) list it in
-`inputs` at the top of the style, keyed by the input's name as it appears in the TV's source list.
-With no artwork the card is plain, and the d-pad follows your theme. Any key from the
-[Remote](#remote) table can be added the same way. `recordings` opens the DR+ archive on TVs with a
-recorder; drop it from `rows` if yours has none. Without card-mod, use the inner `vertical-stack` on
-its own and set `artwork: cover` on the media player.
+| Option | Meaning | If empty |
+|---|---|---|
+| `entity` | The TV's media player; the only required option | |
+| `channels` | The [channel list](#choosing-channels-from-a-list) in the drop-down | The favourites list with the channel you are watching; on an input or while the TV is off, the list used last. A TV without favourites: the same with its full lists |
+| `inputs` | The inputs to offer, in this order | All inputs |
+| `elements` | What the card shows, in this order: `power`, `volume`, `programme`, `dpad`, `navigation`, `colours`, `playback`, `inputs`, `digits`, `extras` | Everything |
+
+- With two or three columns, every element has a fixed column, and your order applies within it.
+- An input is stored by the name the TV shows. The TV can rename an HDMI input after the device plugged into it; the input is then missing from the card until you choose it again.
+
+### While the TV is not on
+| The card shows | What can be used |
+|---|---|
+| TV is off | Power, and the channel drop-down: choosing a channel switches the TV on with it |
+| TV is starting … | Power, to switch it off again |
+| TV did not answer | Power, to try again |
+| TV cannot be reached | Power (see [Switching on from standby](#switching-on-from-standby)) |
+
+The card takes this from the [Status](#status-of-the-tv) sensor. If you have disabled the sensor, the card shows "TV is off" in all these cases.
 
 ---
 

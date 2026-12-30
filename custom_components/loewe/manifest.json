@@ -11,7 +11,10 @@
   "connectivity": [
     "network"
   ],
-  "dependencies": [],
+  "dependencies": [
+    "frontend",
+    "http"
+  ],
   "dhcp": [
     {
       "hostname": "loewe*"
