@@ -33,8 +33,10 @@ jobs:
       - name: Install Chromium for the dashboard card's tests
         run: python -m playwright install --only-shell chromium
 
+      # On all cores (pytest-xdist comes with pytest-homeassistant): most of the
+      # time goes into the browser tests
       - name: Run tests
-        run: python -m pytest -q -p no:cacheprovider
+        run: python -m pytest -q -p no:cacheprovider -n auto
 
       - name: Keep screenshots of failed browser tests
         if: failure()

@@ -174,7 +174,7 @@ Rejected:
 
 - [The private function `_base_components` or the start-up requests of the frontend change with a Home Assistant release] → only the monthly Dependabot pull request fails, not users' installations; everything concerned is in one fixture.
 - [The labels in the card picker and form change] → only one test operates them; all others configure the card through the dashboard's storage.
-- [CI takes longer] → measured per test about 1 s plus what it checks; Chromium is downloaded in under 20 s. The job time goes into the pull request.
+- [CI takes longer] → one test after the other, the job took 6:26 minutes instead of about 1:30, so CI runs the tests on all cores (`-n auto`). Chromium is downloaded in a few seconds.
 - [`<home-assistant>` as source of `hass` in the form is a convention, not an interface] → falls back to typing the input names (decision 4).
 - [First installation without a restart: a page that is already open does not know the card] → the README says to reload the page.
 - [The TV works through held keys more slowly than the card sends them, and moves on after the release] → the pause between two holds is a constant, checked on a real TV before archiving.

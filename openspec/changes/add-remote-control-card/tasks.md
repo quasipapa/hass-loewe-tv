@@ -7,7 +7,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 - [x] 1.1 Add `home-assistant-frontend` (the version Home Assistant's `frontend` manifest asks for) and `playwright` to `requirements_test.txt`, exclude the former in `.github/dependabot.yml`, and add a test that compares the pinned version with the manifest and names the right one. Verify in a fresh virtual environment that the existing tests pass.
 - [x] 1.2 Add `card.py` and a card that shows only its title, call it from `async_setup`, and set `dependencies` in `manifest.json` and 2024.7.0 in `hacs.json` (design decision 1). Verify with tests that the file is served, that its address contains the version and changes with the content, and that two TVs register it once; run hassfest in CI.
 - [x] 1.3 Add the fixture in `tests/browser.py` (design decision 9). Verify with a test that a dashboard shows the card, that a request to another address is blocked, and that a failing test leaves a screenshot.
-- [ ] 1.4 Install Chromium in the `pytest` job, cache it, and upload `test-results/` on failure. Add `test-results/` to `.gitignore`, and the command that installs Chromium to the test instructions in `AGENTS.md`. Verify that the job is green on the branch and note its duration before and after.
+- [x] 1.4 Install Chromium in the `pytest` job, cache it, and upload `test-results/` on failure. Add `test-results/` to `.gitignore`, and the command that installs Chromium to the test instructions in `AGENTS.md`. Verify that the job is green on the branch and note its duration before and after.
 
 ## 2. Keys and layout
 
@@ -31,7 +31,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 
 ## 5. Checks
 
-- [ ] 5.1 Run `python -m pytest -q` three times in a row (a browser test that fails now and then is fixed, not repeated) and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; all pass.
+- [x] 5.1 Run `python -m pytest -q` three times in a row (a browser test that fails now and then is fixed, not repeated) and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; all pass.
 - [ ] 5.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived, and adjust the constants of design decision 7 if needed:
   - Companion app: the card appears after the installation; after a change of the file and a restart, the app shows the new card. Does the app have to be restarted?
   - On a phone: all keys can be reached and hit without scrolling; the reaction time does not disturb.
