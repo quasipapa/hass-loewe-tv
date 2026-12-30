@@ -128,7 +128,7 @@ Volume and cursor keys also react to being held: after 400 ms the card sends `re
 
 A key that Enter holds down on a keyboard is sent once; the clicks that the browser goes on producing are ignored.
 
-The key therefore overshoots by three steps at most. The three numbers are constants at the top of the file; the manual checks decide whether they stay.
+The key therefore overshoots by three steps at most. The three numbers are constants at the top of the file; the manual checks on a real TV confirmed them (2026-12-30).
 
 Rejected: *one `hold_secs: 10` at the start*: cannot be stopped. *Single presses in a loop*: one step per request, too slow (#34). *Holding for channel up/down and all other keys*: a held toggle key could switch several times.
 
@@ -177,7 +177,7 @@ Rejected:
 - [CI takes longer] → one test after the other, the job took 6:26 minutes instead of about 1:30, so CI runs the tests on all cores (`-n auto`). Chromium is downloaded in a few seconds.
 - [`<home-assistant>` as source of `hass` in the form is a convention, not an interface] → falls back to typing the input names (decision 4).
 - [First installation without a restart: a page that is already open does not know the card] → the README says to reload the page.
-- [The TV works through held keys more slowly than the card sends them, and moves on after the release] → the pause between two holds is a constant, checked on a real TV before archiving.
+- [The TV works through held keys more slowly than the card sends them, and moves on after the release] → the pause between two holds is a constant, checked on a real TV before archiving (2026-12-30: unchanged).
 - [Home Assistant 2024.7 is not tested; the card runs in CI on the current version only] → the functions used were checked in the source for #31; the README names the version.
 
 ## Migration Plan

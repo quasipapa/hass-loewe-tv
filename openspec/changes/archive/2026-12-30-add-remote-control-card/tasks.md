@@ -32,7 +32,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 ## 5. Checks
 
 - [x] 5.1 Run `python -m pytest -q` three times in a row (a browser test that fails now and then is fixed, not repeated) and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; all pass.
-- [ ] 5.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived, and adjust the constants of design decision 7 if needed:
+- [x] 5.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived, and adjust the constants of design decision 7 if needed:
   - Companion app: the card appears after the installation; after a change of the file and a restart, the app shows the new card. Does the app have to be restarted?
   - On a phone: all keys can be reached and hit without scrolling; the reaction time does not disturb.
   - Hold volume up/down (TV speakers and amplifier) and the cursor in the channel list: even movement, stop within about half a second. Lock the phone while holding: the movement stops.
