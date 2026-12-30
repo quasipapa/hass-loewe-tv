@@ -12,9 +12,19 @@ from custom_components.loewe import coordinator as coordinator_module
 from custom_components.loewe.const import DOMAIN
 from custom_components.loewe.soap import LoeweSoapClient
 
+from .browser import FAILED, dashboard  # noqa: F401 - a fixture for all tests
 from .fake_tv import HOST, FakeTV
 
 UPTIME = 3600
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Tell the dashboard fixture that its test has failed."""
+    report = yield
+    if report.when == "call" and report.failed:
+        item.stash[FAILED] = True
+    return report
 
 
 @pytest.fixture(autouse=True)

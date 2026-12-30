@@ -10,6 +10,10 @@ updates:
       test-dependencies:
         patterns:
           - "*"
+    ignore:
+      # Belongs to the Home Assistant version under test, which is rarely the
+      # newest; test_frontend_version_fits names the right one
+      - dependency-name: home-assistant-frontend
 
   - package-ecosystem: github-actions
     directory: /

@@ -2,3 +2,9 @@
 # pins the release of the same number; Dependabot raises it. The bluetooth extra
 # installs the habluetooth version of that release: do not pin habluetooth here.
 pytest-homeassistant[bluetooth]==2026.12.3
+
+# The user interface, for the dashboard card's tests: the version the tested Home
+# Assistant asks for. test_frontend_version_fits names it when it has to change.
+home-assistant-frontend==20261125.7
+# Drives Chromium, which is installed with: python -m playwright install --only-shell chromium
+playwright==1.66.1

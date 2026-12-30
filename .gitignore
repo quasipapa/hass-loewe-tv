@@ -4,6 +4,9 @@
 __pycache__/
 *.pyc
 
+# Screenshots of failed browser tests
+/test-results/
+
 # Logs and diagnostics from your own Home Assistant: they hold addresses and
 # identifiers of your home. Keep them here; never commit them.
 /logs/
