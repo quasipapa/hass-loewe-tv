@@ -61,7 +61,7 @@ From the configured media player the card takes the device ID, and from `hass.en
 | Sound output | domain `select`, translation key `sound_output` |
 | Channel lists | all other `select` entities of the device |
 
-The default channel list is the first one, sorted by name, whose name starts with "Favourites" (a fixed text of the integration), else the first one. Renamed entities are found all the same, because entity IDs are not used.
+Without a configured channel list, the candidates are the lists whose name starts with "Favourites" (a fixed text of the integration), else all lists, sorted by name. The card takes the one that has a current option, which means that it holds the channel being watched; else the one it used last, kept in the browser's `localStorage` per TV; else the first. The first plan was always to take the first list. On the maintainer's TV, with DVB-T and satellite favourites, that left the drop-down without the current channel. Renamed entities are found all the same, because entity IDs are not used.
 
 Without the Status sensor (disabled by the user), a TV that is `off` counts as in standby. If it does not answer, choosing a channel then shows the select's own error.
 

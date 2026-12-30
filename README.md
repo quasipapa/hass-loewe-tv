@@ -557,7 +557,7 @@ elements:
 | Option | Meaning | If empty |
 |---|---|---|
 | `entity` | The TV's media player; the only required option | |
-| `channels` | The [channel list](#choosing-channels-from-a-list) in the drop-down | The TV's first favourites list, or its first full list if it has no favourites |
+| `channels` | The [channel list](#choosing-channels-from-a-list) in the drop-down | The favourites list with the channel you are watching; on an input or while the TV is off, the list used last. A TV without favourites: the same with its full lists |
 | `inputs` | The inputs to offer, in this order | All inputs |
 | `elements` | What the card shows, in this order: `power`, `volume`, `programme`, `dpad`, `navigation`, `colours`, `playback`, `inputs`, `digits`, `extras` | Everything |
 

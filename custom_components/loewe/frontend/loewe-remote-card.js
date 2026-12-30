@@ -137,7 +137,7 @@ const STYLE = `
   .one .title.short { -webkit-line-clamp: 1; }
   button.text { display: block; width: 100%; height: auto; padding: 0; background: none; border-radius: 4px; text-align: start; }
   button.text:active:enabled { background: none; }
-  button.text > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: pre-line; }
+  button.text > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
   .status { display: flex; gap: 8px; align-items: center; font-size: 15px; line-height: 20px; }
 
   .dpad {
@@ -244,7 +244,7 @@ class LoeweRemoteCard extends HTMLElement {
     const inputs = new Set(entities.flatMap(({ entity_id }) => hass.states[entity_id]?.attributes.source_list ?? []));
     const labels = { entity: "TV", channels: "Channel list", inputs: "Inputs", elements: "Elements" };
     const helpers = {
-      channels: "The channels in the drop-down. Empty: the TV's first favourites list.",
+      channels: "The channels in the drop-down. Empty: the favourites with the channel being watched.",
       inputs: "The inputs to offer, in this order. Empty: all inputs.",
       elements: "What the card shows, in this order. Empty: everything.",
     };
@@ -359,20 +359,28 @@ class LoeweRemoteCard extends HTMLElement {
     const id = (matches) => own.find(matches)?.entity_id;
 
     const lists = own.filter(isChannelList).sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
-    const usable = lists.filter((list) => this._available(list.entity_id));
-    const list =
-      lists.find((other) => other.entity_id === channels) ??
-      usable.find((other) => other.name?.startsWith("Favourites")) ??
-      usable[0] ??
-      lists[0];
     return {
       player: entity,
       remote: id((other) => domain(other.entity_id) === "remote"),
       status: id((other) => domain(other.entity_id) === "sensor" && other.translation_key === "status"),
       sound: id(isSoundOutput),
-      channels: list?.entity_id,
+      channels: lists.find((list) => list.entity_id === channels)?.entity_id ?? this._listInUse(lists),
       lists: lists.map((other) => other.entity_id),
     };
+  }
+
+  /** Without a configured list: the favourites with the channel being watched, else those used last. */
+  _listInUse(lists) {
+    const usable = lists.filter((list) => this._available(list.entity_id));
+    const favourites = usable.filter((list) => list.name?.startsWith("Favourites"));
+    const candidates = (favourites.length ? favourites : usable).map((list) => list.entity_id);
+    const watched = candidates.filter((id) => this._hass.states[id].state !== "unknown");
+    const key = `${TYPE}.${this._config.entity}`;
+    const last = localStorage.getItem(key);
+    if (!watched.length) return candidates.includes(last) ? last : (candidates[0] ?? lists[0]?.entity_id);
+    const current = watched.includes(last) ? last : watched[0];
+    if (current !== last) localStorage.setItem(key, current);
+    return current;
   }
 
   _available(entityId) {

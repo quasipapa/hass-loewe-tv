@@ -33,18 +33,26 @@ The card SHALL be configured in Home Assistant's form editor. The TV SHALL be th
 
 #### Scenario: Only the TV selected
 - **WHEN** the configuration contains nothing but the TV
-- **THEN** the card shows all elements in their default order, all inputs of the TV, and its first favourites list in the channel drop-down
+- **THEN** the card shows all elements in their default order, all inputs of the TV, and a favourites list in the channel drop-down
 
 #### Scenario: TV removed
 - **WHEN** the configured entity no longer exists
 - **THEN** the card shows a note that names the entity, and the rest of the dashboard works
 
 ### Requirement: The channel list can be chosen
-The form SHALL let the user choose which of the TV's channel selects fills the drop-down. Without a choice, the card SHALL use the TV's first favourites list, or its first full list if it has no favourites.
+The form SHALL let the user choose which of the TV's channel selects fills the drop-down. Without a choice, the card SHALL use the favourites list that holds the channel being watched. While no favourites list holds it (another channel, an input, or the TV is off), the card SHALL keep the list it used last in this browser, or else use the first one. A TV without favourites SHALL get its full lists in the same way.
 
 #### Scenario: Another list chosen
 - **WHEN** the select of the DVB-T favourites is configured
 - **THEN** the drop-down holds exactly the options of that select, in the same order
+
+#### Scenario: Two tuners and no choice
+- **WHEN** the TV has favourites for DVB-T and for satellite, no list is configured, and a channel of the satellite favourites is watched
+- **THEN** the drop-down holds the satellite favourites and shows the channel, with its logo
+
+#### Scenario: Switched off after satellite
+- **WHEN** no list is configured, a channel of the satellite favourites was watched, the TV is in standby and the page is loaded again
+- **THEN** the drop-down still holds the satellite favourites
 
 ### Requirement: The inputs can be chosen
 The form SHALL let the user choose which inputs the card offers, and in which order. Without a choice, the card SHALL offer every source of the media player. A chosen input that the TV does not list SHALL NOT be shown.

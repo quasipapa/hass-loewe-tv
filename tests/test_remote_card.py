@@ -31,7 +31,7 @@ from custom_components.loewe.soap import LoeweSoapClient
 from .browser import CARD, TV, until
 from .fake_tv import HDMI, FakeTV
 from .test_cache import _png
-from .test_channel_lists import SAT_ARTE, SAT_ERSTE, SCAN_DVBT, _poll, _restart, _set_up
+from .test_channel_lists import DVBT_ZDF, SAT_ARTE, SAT_ERSTE, SCAN_DVBT, _poll, _restart, _set_up
 from .test_channel_selects import FAV_DVBT_ID, FAV_SAT_ID, _options, _state
 from .test_remote_keys import SINGLE, _key
 
@@ -779,8 +779,41 @@ async def _channels(card: Locator) -> list[str]:
     return await _channel(card).locator("option").all_text_contents()
 
 
-async def test_first_favourites_by_default(hass, tv, dashboard):
+async def test_first_favourites_as_long_as_no_channel_is_known(hass, tv, fake_tv, dashboard):
+    fake_tv.locator = HDMI
+    await _poll(hass, tv)
     card = await dashboard.open()
+    await expect(_channel(card)).to_be_enabled()
+    assert await _channels(card) == _options(hass, FAV_DVBT_ID)
+
+
+async def test_favourites_with_the_channel_being_watched(hass, tv, fake_tv, dashboard):
+    card = await dashboard.open()
+    await expect(_channel(card)).to_have_value("11. arte HD")
+    assert await _channels(card) == _options(hass, FAV_SAT_ID)
+
+    fake_tv.locator = DVBT_ZDF["locator"]
+    await _poll(hass, tv)
+    await expect(_channel(card)).to_have_value("2. ZDF")
+    assert await _channels(card) == _options(hass, FAV_DVBT_ID)
+
+
+async def test_last_list_is_kept_without_a_channel(hass, tv, fake_tv, dashboard):
+    card = await dashboard.open()
+    await expect(_channel(card)).to_have_value("11. arte HD")
+    fake_tv.locator = HDMI
+    await _poll(hass, tv)
+    await expect(card).to_contain_text("Apple TV")
+    assert await _channels(card) == _options(hass, FAV_SAT_ID)
+
+    await _go_off(hass, tv, fake_tv, reachable=True)
+    await dashboard.page.reload()
+    await expect(card.get_by_role("status")).to_have_text("TV is off")
+    assert await _channels(card) == _options(hass, FAV_SAT_ID)
+
+
+async def test_chosen_list_does_not_follow_the_channel(hass, tv, dashboard):
+    card = await dashboard.open({**SAT_CARD, "channels": FAV_DVBT_ID})
     await expect(_channel(card)).to_be_enabled()
     assert await _channels(card) == _options(hass, FAV_DVBT_ID)
 
@@ -804,7 +837,7 @@ async def test_select_that_is_no_channel_list_is_ignored(hass, tv, fake_tv, dash
     await _poll(hass, tv)
     card = await dashboard.open({**SAT_CARD, "channels": "select.loewe_tv_sound_output"})
     await expect(_channel(card)).to_be_enabled()
-    assert await _channels(card) == _options(hass, FAV_DVBT_ID)
+    assert await _channels(card) == _options(hass, FAV_SAT_ID)
 
 
 async def test_channel_and_logo_follow_the_tv(hass, dashboard, fake_tv, loewe_entry, aioclient_mock):
@@ -991,6 +1024,19 @@ async def test_whole_description_in_a_popup(hass, tv, fake_tv, dashboard):
     await expect(text).to_be_visible()
     assert (await text.text_content()).strip() == LONG_TEXT.strip()
     assert await text.evaluate("text => text.scrollHeight <= text.clientHeight + 1")
+
+
+async def test_line_breaks_take_no_space_in_the_short_description(hass, tv, fake_tv, dashboard):
+    _programme(fake_tv, "heute journal", "Erstes Thema\n\nZweites Thema")
+    tv._event_expires = 0
+    await _poll(hass, tv)
+    card = await dashboard.open()
+    text = card.locator("[data-element=programme]").get_by_text("Erstes Thema")
+    assert await text.evaluate("text => getComputedStyle(text).whiteSpace") == "normal"
+    assert await text.evaluate("text => text.scrollHeight <= text.clientHeight + 1")
+    await text.click()
+    whole = card.get_by_role("dialog").get_by_text("Erstes Thema")
+    assert await whole.evaluate("text => getComputedStyle(text).whiteSpace") == "pre-line"
 
 
 async def test_whole_description_on_wide_cards(hass, tv, fake_tv, dashboard):
