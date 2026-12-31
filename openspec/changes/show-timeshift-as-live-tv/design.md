@@ -1,0 +1,136 @@
+# Design
+
+## Context
+
+See proposal.md for the reason. The integration takes `Mode` = `drplus` in `GetCurrentPlayback` for a recording, and shows a pause only if it has sent it through the media player. `GetCurrentStatus`, which every poll reads first, has two more fields that are parsed but not used: `HdrPlayerState` and `HdrSpeed`.
+
+Observed on a Loewe Connect 32 (2026-12-30 and 2026-12-31, debug log):
+
+| Situation | `Mode` | `Locator` | `HdrPlayerState` | `HdrSpeed` |
+| --- | --- | --- | --- | --- |
+| Live TV, HDMI input | `tv` | channel or input | `idle` | `play` |
+| Live TV paused | `drplus` | absent | `timeshift_playback` | `pause` |
+| Watched with a delay | `drplus` | absent | `timeshift_playback` | `play` |
+| Finished recording | `drplus` | `[DR+ URI]` | `playback` | `play` |
+| Finished recording paused | `drplus` | `[DR+ URI]` | `playback` | `pause` |
+| Recording still being made | `drplus` | absent | `timeshift_playback` | `play` |
+
+The recordings were started in the TV's own menus, once with the keys of the card and once with the TV's remote, with the same result. A recording started from the media browser reports the same as the finished recording above.
+
+Also observed:
+
+- The play key on live TV starts timeshift too.
+- `timeshift_playback` means, in Loewe's API description, "playback active of a file, which is currently recording". That is timeshift, and also a recording that is watched while it is still being made: the TV reports exactly the same for both.
+- A short press of rewind or fast forward, as the card sends it, makes the picture jump; the polls after it read `HdrSpeed` = `play`. Fast forward held for one second (`hold_secs: 1`) winds until another key is pressed, and the TV then reports `forw_fast_medium`, or `forw_fast_max` when it winds faster. A jump can therefore not be seen in the TV's answers, but winding can, if a poll falls into it. The polls during the test with the TV's own remote read `play` throughout.
+- The play key about 18 s after a recording was stopped played this recording again (`playback`), not timeshift, and from where it had been stopped.
+- A second pause key about 8 s after the first left the TV playing.
+- After the stop key the TV was back on live TV with the next poll.
+- The TV reported a pause at the latest 3.3 s after the key.
+
+## Goals / Non-Goals
+
+**Goals:**
+- One place decides between live TV, timeshift and recording; all entities and the card follow it.
+- A TV that does not send the two fields behaves as before.
+
+**Non-Goals:**
+- Estimating the position after rewind or fast forward. `HdrSpeed` only gives names for the speeds, and a poll every 10 s misses when they change.
+- A position to the second. Minutes are enough for the note and the bar.
+
+## Decisions
+
+### 1. Timeshift = `drplus` and `timeshift_playback`, unless it began like a recording; every other `drplus` is a recording
+The coordinator gets one property for each of the two, and everything that compares `playback_mode` with `drplus` today uses them. A finished recording is recognised without relying on the value `playback`, so that TVs without the field behave as before.
+
+The two fields come from two requests, one after the other. If timeshift starts in between, the poll reads `idle` and then `drplus`, and "Recording" would show until the next poll. In exactly this combination the coordinator asks for `GetCurrentStatus` once more. If timeshift ends in between, `Mode` is `tv` already, and `Mode` decides.
+
+A recording that is still being made reports exactly the same as timeshift (see the table). It is told apart by how it began:
+- Started from Home Assistant: the coordinator remembers which recording it started until `Mode` is no longer `drplus`. As long as it does, this is a recording.
+- Started on the TV: timeshift begins with the pause or play key, a recording from the TV's list does not. The coordinator decides once, in the first poll that reads `drplus` with `timeshift_playback`. It is a recording if all of this is true, else it is timeshift:
+  - `HdrSpeed` is not `pause`.
+  - Home Assistant has not sent a pause or play key since the poll before, neither through the media player nor through the remote.
+  - One of the TV's timers is recording now. The timers are read again for this, because the last reading can be a minute old.
+
+The decision holds until `Mode` is no longer `drplus`, also when the recording is paused later. If exactly one timer is recording, its title and channel are shown, else "Recording" without a channel. The same rule applies if Home Assistant is started in the middle.
+
+Rejected:
+- *`drplus` without a `Locator` as the only sign of timeshift*: known from one TV only, while `HdrPlayerState` is documented.
+- *Remembering that a pause key was sent, as the only sign of timeshift*: misses the TV's own remote.
+- *Comparing the recording's channel with the channel watched*: they are often the same, as when the programme on the screen is being recorded.
+- *Deciding in the card*: other cards, the selects and automations would go on showing "Recording".
+
+### 2. Keep the channel; the programme by the time of broadcast
+During timeshift a poll leaves the current channel alone. The selects, Current Programme and Current Service take their values from the coordinator and need no change.
+
+The channel is only kept from the last poll or from a channel chosen in Home Assistant since. If there is none, the media player shows "TV". The last channel watched before an input is not used, because it may be the wrong one. If the channel is changed on the TV and paused within one poll interval (10 s), the previous channel stays until timeshift ends. This cannot be told apart from an ordinary pause.
+
+The programme is the one that was on air at the *time of broadcast* of the picture on the screen (decision 8). The TV's own answers for now and next are not asked for, as they are about live TV. The first change uses the next programme, which is already known. For everything after that the coordinator takes the channel's guide when timeshift begins and keeps this copy until it ends: it covers about a week, while the TV may drop programmes that are over, just when a long delay needs them.
+
+Back on live TV, a programme that is over is read anew, as in any poll.
+
+Rejected:
+- *Keeping the programme of the moment of the pause*: wrong for the whole rest of the evening if live TV was paused only once for five minutes.
+- *The programme on air*: the user is not watching it yet.
+
+### 3. `paused` from `HdrSpeed`, with what Home Assistant sent as a bridge
+A poll sets the pause from `HdrSpeed`: `pause` is paused, any other value is not. If the field is missing, the value stays as it is. The media player's play and pause go on setting it at once.
+
+A poll that began before the key was sent must not set it back. The coordinator notes the time of the key and ignores `HdrSpeed` from an older poll, as it does for a power-off during a poll.
+
+The TV's pause key toggles, but Home Assistant's pause action does not mean "toggle". While the media player is `paused`, pause sends nothing.
+
+### 4. Playback controls also during timeshift, not on live TV
+A media player that is `paused` without a play control would be a dead end. Offering pause on live TV as well would be a new feature that changes every media player card. It can follow separately.
+
+### 5. Attribute `timeshift` instead of another state or content type
+The states of a media player are fixed, and `playing` is right for a delayed programme. A content type of its own would make other cards treat the channel as something unknown. The attribute is present on every TV channel, so that a trigger from `false` to `true` works.
+
+`timeshift_delay` is in whole minutes, so that a pause writes one new state per minute to the database, not one per poll.
+
+### 6. The card
+- Title, bar, note, description: all in the programme element. During timeshift the playback keys stand elsewhere, and a line that appears below them would push the keys under it away. In the programme element the shortened description gives way to the note, so the height of the element stays the same and the card stays within its 640 px on a phone.
+- The bar is there on live TV too. It is the same bar with the same meaning in all three cases, and it does not appear only when pause is pressed.
+- The bar is computed from the media player's standard attributes `media_duration`, `media_position` and `media_position_updated_at`, the part for live TV from `timeshift_delay` on top. The card moves it on by itself every few seconds while playing or, for the live part, during timeshift.
+- For screen readers the bar is a `progressbar` with a text in minutes. The two parts differ in brightness, not only in colour.
+- The note is text with an icon.
+- `_recording` already reads the content type. With decision 2 it is false during timeshift, so the keys stay where they are and are sent with `remote.send_command`.
+- The stop key keeps its icon, like the key on the TV's remote. Only its name changes.
+- After a playback key the card calls `homeassistant.update_entity` with the same delay as after the volume keys. Several keys in a row lead to one update. The coordinator allows one requested update at once and the next after 10 s, so after a second key within 10 s the note can be late by one poll; pause and play through the media player show at once.
+
+Rejected: *a refresh in the integration after every recorder key*: costs a poll for every step of rewinding in scripts, too.
+
+### 7. Recording during timeshift
+"Current" and "next" are taken from the guide while in timeshift, because the programme shown can be over. The guide is already the source when the TV's own answer is empty.
+
+### 8. One clock for the time of broadcast
+The coordinator keeps the *time of broadcast* of the picture on the screen instead of adding up pauses:
+
+| Situation | Time of broadcast |
+| --- | --- |
+| Timeshift begins | the time of the key or poll with which it began |
+| Paused | stands still |
+| Playing | runs along with the clock, by the delay behind it |
+| Rewind or fast forward, or timeshift found after a start of Home Assistant | unknown until the TV is back on live TV |
+
+Everything else follows from it: delay = now − time of broadcast, the programme (decision 2), and the position = time of broadcast − start of the programme. Position and `media_position_updated_at` only change when playback is paused or played on or the programme changes, as for live TV today.
+
+A change of state is dated to the last playback key that Home Assistant sent since the poll before, else to the poll that saw it. So keys of the TV's own remote are off by one poll interval at most. Rewind and fast forward are recognised by the key that was sent, or by a value of `HdrSpeed` other than `play` and `pause`.
+
+For a recording started from Home Assistant, the same clock counts from the position at which the TV begins to play, with the length from the recorder's archive. The archive also gives a `ResumePos`, "the current playback position in milliseconds from the beginning". The TV begins there: a recording started from the media browser went on where it had been stopped, both times, and `ResumePos` had moved on from 9:50 to 14:53 after 53 seconds of playing and two jumps (seen 2026-12-31).
+
+`ResumePos` changes with every stop, so the list that the user opened before can be out of date. The archive is therefore read once right before the recording is started. This took about a second on a TV with 59 recordings. After 3 seconds without an answer the recording is started anyway, without duration and position. A recording that is still being made has no final length and therefore no position.
+
+Rejected:
+- *Reading the archive after the start*: whether `ResumePos` moves on while the recording plays is not known.
+- *Asking for the archive in every poll to read `ResumePos`*: a list of all recordings every 10 s, and nothing for timeshift.
+- *Showing the last known delay after fast forward*: skipping advertisements is the usual case, and the number would then simply be wrong.
+
+## Risks / Trade-offs
+
+- [While the TV is recording, live TV is paused with the TV's own remote and played on before the next poll] → shown as the recording until the TV is back on live TV. Accepted by the maintainer: it needs a pause shorter than one poll interval during a recording.
+- [A recording that is still being made is started from the TV's list with the play key of Home Assistant instead of OK] → shown as timeshift until the TV is back on live TV.
+- [A jump with the TV's own remote, or winding that begins and ends between two polls, is not noticed, and delay and position are wrong by that much] → ends with the return to live TV; the README says that the delay is an estimate.
+- [After fast forward there is no bar, and the title can be outdated] → the note "Time-shifted" stays; the README explains it.
+- [Programmes start later than the guide says] → the same as on live TV.
+- [Automations use the source "Recording" or the content type `episode` for timeshift] → named as breaking in the release notes, with the attribute to use instead.
+- [Other models may not send `HdrPlayerState`] → they behave as before.
