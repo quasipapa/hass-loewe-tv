@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy, channel logos for the selects, power-off shown by the coordinator, an error when the amplifier did not get a volume key.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): media browser per channel list, logos and programme pictures, pictures from the image cache, volume through an HDMI-CEC amplifier, power-on over WLAN, recording thumbnails behind a reverse proxy, channel logos for the selects, power-off shown by the coordinator, an error when the amplifier did not get a volume key, paused or time-shifted live TV stays live TV, the pause as the TV reports it, the position in a recording.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Media Player platform for Loewe TV."""
 
@@ -31,7 +31,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
-from .const import LOEWE_HDR_CODES, RC_ALPHABET_HDR
 from .coordinator import LoeweConfigEntry, LoeweTVCoordinator
 from .parsers import channel_title
 
@@ -79,9 +78,9 @@ BASE_FEATURES = (
     | MediaPlayerEntityFeature.VOLUME_STEP
     | MediaPlayerEntityFeature.VOLUME_MUTE
 )
-# While a recording plays. HA has no fast-forward/rewind actions, so next and
-# previous track send the recorder's FF and REW keys
-RECORDING_FEATURES = (
+# While a recording or timeshift plays. HA has no fast-forward/rewind actions, so
+# next and previous track send the recorder's FF and REW keys
+RECORDER_FEATURES = (
     MediaPlayerEntityFeature.PLAY
     | MediaPlayerEntityFeature.PAUSE
     | MediaPlayerEntityFeature.STOP
@@ -171,31 +170,33 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
 
     # ---------- State ----------
     @property
-    def _recording(self) -> bool:
-        """True while the TV is on and playing a DR+ recording."""
+    def _is_on(self) -> bool:
         device = (self.coordinator.data or {}).get("device", {})
-        return (
-            device.get("ha_state") == MediaPlayerState.ON
-            and self.coordinator.playback_mode == "drplus"
-        )
+        return device.get("ha_state") == MediaPlayerState.ON
+
+    @property
+    def _recording(self) -> bool:
+        """True while the TV is on and plays a DR+ recording."""
+        return self._is_on and self.coordinator.is_recording
+
+    @property
+    def _timeshift(self) -> bool:
+        """True while live TV is paused or watched with a delay."""
+        return self._is_on and self.coordinator.is_timeshift
 
     @property
     def state(self) -> str:
-        """ON/OFF from the TV; PLAYING while it is on a TV channel or a recording.
-
-        The TV doesn't report a paused recording, so PAUSED is what HA last sent.
-        """
-        device = (self.coordinator.data or {}).get("device", {})
-        state = device.get("ha_state", STATE_UNKNOWN)
-        if state == MediaPlayerState.ON and self._channel:
+        """ON/OFF from the TV; PLAYING or PAUSED while it is on a TV channel or a recording."""
+        if self._recording or self._timeshift:
+            return MediaPlayerState.PAUSED if self.coordinator.playback_paused else MediaPlayerState.PLAYING
+        if self._is_on and self._channel:
             return MediaPlayerState.PLAYING
-        if self._recording:
-            return MediaPlayerState.PAUSED if self.coordinator.recording_paused else MediaPlayerState.PLAYING
-        return state
+        device = (self.coordinator.data or {}).get("device", {})
+        return device.get("ha_state", STATE_UNKNOWN)
 
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
-        """Transport controls only while a recording plays; the slider only where it can go.
+        """Transport controls only while a recording or timeshift plays; the slider only where it can go.
 
         With the TV playing through an amplifier, its volume keys reach the
         amplifier over HDMI-CEC but SetVolume doesn't: the slider needs the
@@ -204,7 +205,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         features = BASE_FEATURES
         if not self.coordinator.sound_output or self.coordinator.volume_entity:
             features |= MediaPlayerEntityFeature.VOLUME_SET
-        return features | RECORDING_FEATURES if self._recording else features
+        return features | RECORDER_FEATURES if self._recording or self._timeshift else features
 
     @property
     def volume_level(self) -> float | None:
@@ -244,7 +245,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
     # ---------- Now playing ----------
     @property
     def _channel(self) -> dict[str, str] | None:
-        return (self.coordinator.data or {}).get("channel")
+        return None if self._recording else (self.coordinator.data or {}).get("channel")
 
     @property
     def _event(self) -> dict[str, Any]:
@@ -252,7 +253,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
 
     @property
     def media_content_type(self) -> str | None:
-        if self._channel:
+        if self._channel or self._timeshift:
             return MediaType.CHANNEL
         return MediaType.EPISODE if self._recording else None
 
@@ -264,7 +265,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
 
     @property
     def media_channel(self) -> str | None:
-        """The channel being watched, or the one a recording (started from HA) came from."""
+        """The channel being watched, or the one a recording came from, if it is known which."""
         if self._channel:
             return self._channel["name"]
         return self.coordinator.recording_channel if self._recording else None
@@ -272,38 +273,41 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
     @property
     def media_title(self) -> str | None:
         """Programme title on a TV channel (channel name if no EPG), else the input name."""
-        if self.state not in (MediaPlayerState.ON, MediaPlayerState.PLAYING):
+        if not self._is_on:
             return None
         if self._channel:
             return self._event.get("name") or self._channel["name"]
-        if self.coordinator.playback_mode == "drplus" and self.coordinator.recording_title:
+        if self._recording and self.coordinator.recording_title:
             return self.coordinator.recording_title
         return self.coordinator.current_source_name
 
     @property
     def media_image_url(self) -> str | None:
         """Programme artwork (TVmaze, or TMDB when set up), else the channel's logo."""
-        if self.coordinator.playback_mode == "drplus":
+        if self.coordinator.is_recording:
             return self.coordinator.recording_artwork
         if not self._channel:
             return None
         return (self.coordinator.data or {}).get("artwork") or self.coordinator.channel_logo(self._channel)
 
+    # On live TV the position is 0 at the programme's start time; HA extrapolates
+    # from media_position_updated_at, so the attributes only change per programme,
+    # and during timeshift and recordings with every pause.
+    @property
+    def _progress(self) -> tuple[int, int, float] | None:
+        return self.coordinator.media_progress(self._event) if self._channel or self._recording else None
+
     @property
     def media_duration(self) -> int | None:
-        return self._event.get("duration") if self._channel else None
+        return self._progress[0] if self._progress else None
 
-    # Position is reported as 0 at the programme's start time; HA extrapolates
-    # from media_position_updated_at, so the attributes only change per programme.
     @property
     def media_position(self) -> int | None:
-        return 0 if self._channel and self._event.get("start") is not None else None
+        return self._progress[1] if self._progress else None
 
     @property
     def media_position_updated_at(self) -> datetime | None:
-        if self._channel and (start := self._event.get("start")) is not None:
-            return datetime.fromtimestamp(start, tz=timezone.utc)
-        return None
+        return datetime.fromtimestamp(self._progress[2], tz=timezone.utc) if self._progress else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -317,11 +321,17 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
             if device.get("ha_state") == MediaPlayerState.ON
             else {}
         )
+        timeshift = {}
+        if self._channel or self._timeshift:
+            timeshift["timeshift"] = self._timeshift
+            if (delay := self.coordinator.timeshift_delay) is not None:
+                timeshift["timeshift_delay"] = delay
         if not self._channel:
-            return {**({"source_port": port} if port else {}), **sound} or None
+            return {**({"source_port": port} if port else {}), **sound, **timeshift} or None
         nxt = (self.coordinator.data or {}).get("next_event") or {}
         return {
             **sound,
+            **timeshift,
             "source_port": port,
             "channel_number": self._channel.get("number"),
             "programme_description": self._event.get("info") or None,
@@ -723,7 +733,7 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
 
     async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
         """The picture for media_image_url, from the image cache when it is there."""
-        if self.coordinator.playback_mode == "drplus":
+        if self.coordinator.is_recording:
             if title := self.coordinator.recording_title:
                 image = await self.coordinator.async_programme_image(title)
                 if image[0]:
@@ -758,45 +768,36 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         locator = item["locator"] if item else media_id
         if not item and not media_id.startswith(("channel://", RECORDING_LOCATOR)):
             raise HomeAssistantError(f"Unknown Loewe channel or input: {media_id}")
-        if not await self.coordinator.async_set_channel(locator):
-            raise HomeAssistantError(f"Loewe TV did not switch to {media_id}")
         if locator.startswith(RECORDING_LOCATOR):
-            # The TV reports only "a recording" while it plays; remember which
-            self.coordinator.clear_recording()
-            self.coordinator.recording_locator = locator
-            self.coordinator.recording_title = self._recording_titles.get(locator)
-            self.coordinator.recording_channel = self._recording_channels.get(locator)
-            self.coordinator.recording_artwork = self._recording_images.get(locator)
-            # Show it now rather than at the next poll; the mode only reads
-            # "drplus" once the TV has switched, so publish an optimistic one
-            self.coordinator.playback_mode = "drplus"
-            self.async_write_ha_state()
+            switched = await self.coordinator.async_play_recording(
+                locator,
+                self._recording_titles.get(locator),
+                self._recording_channels.get(locator),
+                self._recording_images.get(locator),
+            )
+        else:
+            switched = await self.coordinator.async_set_channel(locator)
+        if not switched:
+            raise HomeAssistantError(f"Loewe TV did not switch to {media_id}")
 
-    # ---------- Recording transport ----------
-    async def _async_recorder_key(self, key: str) -> None:
-        if not await self.coordinator.async_inject_rc_key(LOEWE_HDR_CODES[key], RC_ALPHABET_HDR):
-            raise HomeAssistantError(f"Loewe TV did not accept {key}")
-
+    # ---------- Recording and timeshift transport ----------
     async def async_media_play(self) -> None:
-        await self._async_recorder_key("play")
-        self.coordinator.recording_paused = False
-        self.async_write_ha_state()
+        await self.coordinator.async_recorder_key("play")
 
     async def async_media_pause(self) -> None:
-        await self._async_recorder_key("pause")
-        self.coordinator.recording_paused = True
-        self.async_write_ha_state()
+        await self.coordinator.async_recorder_key("pause")
 
     async def async_media_stop(self) -> None:
-        await self._async_recorder_key("stop")
+        """Stop; during timeshift this returns to live TV."""
+        await self.coordinator.async_recorder_key("stop")
 
     async def async_media_next_track(self) -> None:
         """Fast-forward (each press steps the speed up on the TV; play resumes normal speed)."""
-        await self._async_recorder_key("fast_forward")
+        await self.coordinator.async_recorder_key("fast_forward")
 
     async def async_media_previous_track(self) -> None:
         """Rewind (each press steps the speed up on the TV; play resumes normal speed)."""
-        await self._async_recorder_key("rewind")
+        await self.coordinator.async_recorder_key("rewind")
 
     # ---------- Commands ----------
     def _set_optimistic(self, **device_changes: Any) -> None:

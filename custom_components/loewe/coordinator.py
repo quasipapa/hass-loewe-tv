@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer, recording timers read more often and at a switch-off, finished ones dropped while the TV does not answer, a TV that has reported standby stays off when it stops answering.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): several channel lists per tuner, TVmaze artwork, channel logos, image cache, volume through an HDMI-CEC amplifier, identifiers masked in the log, Wake-on-LAN over WLAN, MAC addresses as device connections, channel lists stored and read again at power-on, switching on with a channel, held remote control keys, every entity off at once after a power-off, choosing the sound output, status of the TV, lost keys reported, the device keeps its name while the TV does not answer, recording timers read more often and at a switch-off, finished ones dropped while the TV does not answer, a TV that has reported standby stays off when it stops answering, paused or time-shifted live TV told from a recording, with its delay and programme.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Coordinator for Loewe TV integration (stateless single-source session)."""
 
@@ -23,14 +23,17 @@ from .const import (
     CONF_TMDB_API_KEY,
     CONF_CACHE_DISABLED,
     CONF_AMPLIFIER_ENTITY,
+    LOEWE_HDR_CODES,
     LOEWE_RC_CODES,
     RC_ALPHABET,
+    RC_ALPHABET_HDR,
     TVStatus,
     rc_key,
 )
 from .network import async_send_wol
 from .artwork import ProgrammeArtwork
 from .logos import ChannelLogos
+from .playback import START_KEYS, PictureClock
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -112,6 +115,15 @@ GUIDE_MAX_PROGRAMMES = 1000
 SOUND_OUTPUT_READS = 3
 SOUND_OUTPUT_READ_INTERVAL = 1
 
+# After a recorder key, a change of channel or the start of a recording, the TV can go on
+# reporting what was before for this many seconds (3.3 s at most were observed)
+TV_SETTLES = 5
+# Timeshift that a poll finds has begun since the poll before. If that one is longer ago than
+# this many seconds, the TV did not answer in between and the beginning is not known.
+TIMESHIFT_START_KNOWN = 30
+# A recording is started without its position if the TV does not list its recordings in time
+ARCHIVE_TIMEOUT = 3
+
 # ProgramTimer's repeatDays is documented as a weekday bitmask, but the TV
 # (SL420, SW 5.4) only turns it into its own types: weekdays alone give
 # "Mon-Fri", any weekend day gives "Daily". Its Weekly and Series types can't
@@ -151,15 +163,30 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.available_sources: list[dict[str, str]] = []
         self.current_locator: Optional[str] = None
         self.last_tv_locator: Optional[str] = None
-        # GetCurrentPlayback's Mode ("drplus" while a recording plays), and the
+        # GetCurrentPlayback's Mode ("drplus" while the TV plays from its recorder: a
+        # recording or timeshift, see is_timeshift), whether that is paused, and the
         # recording's locator/title/channel/artwork when HA started it (the TV
-        # doesn't say which), and whether it was paused from HA (nor that)
+        # doesn't say which) or when it is still being made (title and channel only)
         self.playback_mode: Optional[str] = None
+        self.playback_paused = False
         self.recording_locator: Optional[str] = None
         self.recording_title: Optional[str] = None
         self.recording_channel: Optional[str] = None
         self.recording_artwork: Optional[str] = None
-        self.recording_paused = False
+        # Its length from the archive, final once the TV has said that it plays a finished one
+        self._recording_length: Optional[int] = None
+        self._recording_finished = False
+        self._recording_started_at = float("-inf")
+        # Whether the recorder plays timeshift, decided when it begins; None: not decided
+        self._timeshift: Optional[bool] = None
+        self._clock: Optional[PictureClock] = None
+        # The channel's guide as it was when timeshift began
+        self._timeshift_guide: Optional[list[dict[str, Any]]] = None
+        # Recorder keys that the TV has accepted and no poll has dealt with yet, as (time, name)
+        self._recorder_keys: list[tuple[float, str]] = []
+        self._paused_or_played_at = float("-inf")
+        self._zapped_at = float("-inf")
+        self._playback_read_at = float("-inf")
         self._device_info: dict[str, Any] = {}
         self.device_name: Optional[str] = None
         self._reachable = True
@@ -264,6 +291,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # --- Step 1: status first (determines power/session validity).
         # _safe_request repairs the session itself if the reply comes back empty.
+        read_at = time.time()
         status_resp = await self._safe_request("GetCurrentStatus")
         if status_resp is None:
             self._timers_checked_at = float("-inf")  # read them as soon as it answers again
@@ -369,22 +397,21 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if locator != self.last_tv_locator:
                     _LOGGER.debug("Updating last TV locator to %s", locator)
                     self.last_tv_locator = locator
-        if playback:
-            self.playback_mode = playback.get("Mode")
-            if self.playback_mode != "drplus":
-                self.clear_recording()
+        settled = await self._async_follow_playback(status, playback, read_at, started)
 
         # --- Step 3: update cached state
         # GetCurrentStatus carries no locator; the active one comes from GetCurrentPlayback
-        self.current_locator = playback.get("Locator") or self.current_locator
+        if settled and not self.is_timeshift:  # which leaves the channel as it was
+            self.current_locator = playback.get("Locator") or self.current_locator
         if status.get("ha_state") == MediaPlayerState.ON:
             await self._async_refresh_av_names_on_input()
 
         # Now playing: only while the TV is actually on (standby still answers playback)
         if status.get("ha_state") == MediaPlayerState.ON and not self._switched_off_since(started):
-            self.current_channel = self.lookup_channel(
-                playback.get("Locator"), playback.get("MediaItemUuid")
-            )
+            if settled and not self.is_timeshift:
+                self.current_channel = self.lookup_channel(
+                    playback.get("Locator"), playback.get("MediaItemUuid")
+                )
             await self._async_update_events()
         else:
             self._clear_now_playing()
@@ -557,8 +584,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def current_source_name(self) -> Optional[str]:
         """Name of the active input: an AV source name, "TV", "Recording", or None if unknown."""
-        if self.playback_mode == "drplus":
+        if self.is_recording:
             return "Recording"
+        if self.is_timeshift:
+            return "TV"
         loc = self.current_locator
         if not loc:
             return None
@@ -673,12 +702,6 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return True
 
-    def clear_recording(self) -> None:
-        """Forget the recording HA started (playback moved on to something else)."""
-        self.recording_locator = self.recording_title = None
-        self.recording_channel = self.recording_artwork = None
-        self.recording_paused = False
-
     async def async_inject_rc_key(
         self, value: int, alphabet: str = RC_ALPHABET, repeat: int = 0
     ) -> bool:
@@ -701,6 +724,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _LOGGER.debug("InjectRCKey %s", "succeeded" if success else "failed")
         if success and (alphabet, value) == (RC_ALPHABET, LOEWE_RC_CODES["power_off"]):
             self._show_switched_off()
+        if success and alphabet == RC_ALPHABET_HDR:
+            self._note_recorder_key(value)
         return success
 
     async def _async_send_key(self, extra: str) -> bool:
@@ -731,6 +756,242 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="key_not_accepted",
                 translation_placeholders={"key": name},
             )
+
+    # ---------------------- Recordings and timeshift ----------------------
+
+    @property
+    def is_timeshift(self) -> bool:
+        """Live TV is paused, or watched with a delay."""
+        return self.playback_mode == "drplus" and self._timeshift is True
+
+    @property
+    def is_recording(self) -> bool:
+        """A recording plays, or is paused."""
+        return self.playback_mode == "drplus" and not self._timeshift
+
+    @property
+    def timeshift_delay(self) -> Optional[int]:
+        """How far the picture is behind live TV, in whole minutes; None on live TV or if not known."""
+        delay = self._clock.delay(time.time()) if self.is_timeshift and self._clock else None
+        return None if delay is None else int(delay // 60)
+
+    def media_progress(self, event: dict[str, Any]) -> Optional[tuple[int, int, float]]:
+        """Length and position in seconds of the recording, or of the programme `event`, that is
+        on the screen, and the Unix time of the position; None if one of them is not known.
+
+        The position is the one at the last change (played on, paused, next programme), so
+        that it stays the same between two of them.
+        """
+        clock = self._clock
+        if self.is_recording:
+            if not (self._recording_finished and self._recording_length and clock and clock.moment is not None):
+                return None
+            return self._recording_length, round(clock.moment), clock.at
+        if _event_end(event) is None:
+            return None
+        start, duration = event["start"], event["duration"]
+        if not self.is_timeshift:
+            return duration, 0, start
+        if not clock or clock.moment is None:
+            return None
+        if clock.moment >= start or clock.paused:
+            return duration, max(0, round(clock.moment - start)), clock.at
+        return duration, 0, clock.at + start - clock.moment  # it has begun since the last change
+
+    def _forget_playback(self) -> None:
+        """What the recorder played is over."""
+        self._timeshift = self._clock = self._timeshift_guide = None
+        self.playback_paused = False
+        self.recording_locator = self.recording_title = None
+        self.recording_channel = self.recording_artwork = self._recording_length = None
+        self._recording_finished = False
+
+    def _note_recorder_key(self, code: int) -> None:
+        now = time.time()
+        key = next((name for name, value in LOEWE_HDR_CODES.items() if value == code), "")
+        self._recorder_keys.append((now, key))
+        if key in START_KEYS:
+            self._paused_or_played_at = now
+
+    def _follow_recorder_keys(self, until: float) -> None:
+        """Let the clock follow the keys sent up to a time, unless the recorder was left with one."""
+        keys = [key for key in self._recorder_keys if key[0] <= until]
+        if self._clock and not any(name == "stop" for _, name in keys):
+            self._clock.follow_keys(keys)
+            self._recorder_keys = self._recorder_keys[len(keys):]
+
+    async def async_recorder_key(self, name: str) -> None:
+        """Send a recorder key for the media player, which shows a pause at once.
+
+        Pause leaves the TV paused if it is already: its key would resume playback.
+        """
+        if name == "pause":
+            self._follow_recorder_keys(time.time())
+            if self.playback_paused or (self._clock and self._clock.paused):
+                self.playback_paused = True
+                self.async_update_listeners()
+                return
+        await self.async_press_key(name)
+        self._follow_recorder_keys(time.time())
+        if name in START_KEYS:
+            self.playback_paused = name == "pause"
+        self.async_update_listeners()
+
+    async def _async_follow_playback(
+        self, status: dict[str, Any], playback: dict[str, Any], read_at: float, started: float
+    ) -> bool:
+        """Tell live TV, timeshift and recordings apart, from the answers of a poll that began at
+        `read_at` (`started`: the same as time.monotonic).
+
+        False if this cannot be told, or the TV still reports what was before a change made
+        from Home Assistant: then everything stays as it is.
+        """
+        if not playback:
+            return True  # not answered
+        mode = playback.get("Mode")
+        if mode == "drplus" and status.get("HdrPlayerState") == "idle":
+            # Live TV at the first request, and no longer at the second: ask what it is now
+            if self._timeshift:
+                self._forget_playback()
+            read_at = time.time()
+            now = parsers.parse_status(await self._safe_request("GetCurrentStatus"))
+            if not now:
+                return False  # the next poll will tell
+            status = {**status, **{field: now[field] for field in ("HdrPlayerState", "HdrSpeed") if field in now}}
+        player, speed = status.get("HdrPlayerState"), status.get("HdrSpeed")
+        settled_at = read_at - TV_SETTLES
+
+        if self._recording_started_at > settled_at and player != "playback":
+            return False
+        if mode == "drplus" and self._zapped_at > settled_at and not self._start_keys():
+            return False
+        if mode != "drplus":
+            self.playback_mode = mode
+            self._forget_playback()
+            self._recorder_keys = [key for key in self._recorder_keys if key[0] > settled_at]
+            self._playback_read_at = read_at
+            return True
+
+        self._leave_recorder_with_keys(player, read_at, settled_at)
+        if player == "timeshift_playback":
+            if self._timeshift is None:
+                recording = await self._async_is_recording_in_progress(speed, started)
+                if self._zapped_at > read_at or self._recording_started_at > read_at:
+                    return False
+                if recording:
+                    self._timeshift = False
+                else:
+                    self._begin_timeshift(speed, read_at)
+            if not self._timeshift:
+                self._recording_length = None  # it grows
+        else:
+            if self._timeshift:
+                self._forget_playback()
+            self._timeshift = None
+            self._recording_finished = player == "playback"
+        self.playback_mode = mode
+        self._playback_read_at = read_at
+        if not self._clock:
+            self._clock = PictureClock(read_at, None, speed == "pause")
+        self._follow_recorder_keys(read_at)
+        self._follow_speed(speed, read_at, settled_at)
+        return True
+
+    def _follow_speed(self, speed: Optional[str], read_at: float, settled_at: float) -> None:
+        """Take the pause from the TV, unless a key was sent after it was asked."""
+        if speed not in ("play", "pause"):
+            # Winding, or a TV that does not report a pause with its own remote either
+            self._clock.lose()
+        if speed and self._paused_or_played_at <= read_at:
+            self._clock.follow_tv(speed == "pause", read_at, settled_at)
+            self.playback_paused = speed == "pause"
+
+    def _start_keys(self) -> list[tuple[float, str]]:
+        return [key for key in self._recorder_keys if key[1] in START_KEYS]
+
+    def _leave_recorder_with_keys(self, player: Optional[str], read_at: float, settled_at: float) -> None:
+        """Playback that was stopped from Home Assistant and began again since the last poll is a new one."""
+        stop = next((key for key in reversed(self._recorder_keys) if key[1] == "stop" and key[0] <= read_at), None)
+        if not stop:
+            return
+        after = self._recorder_keys[self._recorder_keys.index(stop) + 1:]
+        if any(name in START_KEYS for _, name in after):
+            if player == "timeshift_playback":
+                self._forget_playback()
+            else:
+                self._clock = None  # play goes on with the recording that was stopped
+            self._recorder_keys = after
+        elif stop[0] <= settled_at:
+            self._recorder_keys = after  # the TV has not left the recorder
+
+    async def _async_is_recording_in_progress(self, speed: Optional[str], started: float) -> bool:
+        """Whether `timeshift_playback`, which has just begun, is a recording that is still being made.
+
+        The TV reports the same for both. Timeshift begins with the pause or play key, a
+        recording from the TV's list does not. If one timer is recording, it is that one.
+        """
+        if self.recording_locator:
+            return True
+        if speed == "pause" or self._start_keys():
+            return False
+        if self._timers_checked_at < started:
+            await self.async_refresh_timers()
+        recording = [t for t in self.timers or [] if t["attributes"] & parsers.TIMER_ATTR_RECORDING]
+        if len(recording) == 1:
+            self.recording_title, self.recording_channel = recording[0]["title"], recording[0]["channel"]
+        return bool(recording)
+
+    def _begin_timeshift(self, speed: Optional[str], read_at: float) -> None:
+        """Live TV was paused: with the first key sent since the last poll, else at this poll."""
+        self._forget_playback()
+        self._timeshift = True
+        if not self.current_channel:
+            self.current_locator = None  # an input, which is not on the screen any more
+        if keys := self._start_keys():
+            at, key = keys[0]
+            self._clock = PictureClock(at, at, key == "pause", key_at=at)
+            if any(key[0] < at for key in self._recorder_keys):
+                self._clock.lose()  # wound before that
+            self._recorder_keys = [key for key in self._recorder_keys if key[0] > at]
+        else:
+            known = read_at - self._playback_read_at <= TIMESHIFT_START_KNOWN
+            self._clock = PictureClock(read_at, read_at if known else None, speed == "pause")
+
+    async def async_play_recording(
+        self, locator: str, title: Optional[str], channel: Optional[str], artwork: Optional[str]
+    ) -> bool:
+        """Play a recording of the TV's archive, which goes on where it was stopped last."""
+        recording: dict[str, Any] = {}
+        try:
+            async with asyncio.timeout(ARCHIVE_TIMEOUT):
+                recordings = await self.async_get_recordings()
+            recording = next((rec for rec in recordings if rec["locator"] == locator), {})
+        except (TimeoutError, HomeAssistantError) as err:
+            _LOGGER.debug("Playing the recording without its position: %r", err)
+
+        def begin() -> None:
+            # The TV reports only "a recording" while it plays; remember which. Shown now
+            # rather than at the next poll: the mode only reads "drplus" once it has switched.
+            now = time.time()
+            self._forget_playback()
+            self._recorder_keys = []
+            self.playback_mode = "drplus"
+            self.recording_locator = locator
+            self.recording_title = recording.get("title") or title
+            self.recording_channel = recording.get("channel") or channel
+            self.recording_artwork = artwork
+            self._recording_started_at = now
+            self._zapped_at = float("-inf")
+            length, position = recording.get("duration"), recording.get("resume")
+            if position is not None and length and position < length and not self.is_off:
+                self._recording_length = length
+                self._clock = PictureClock(now, position)
+            _LOGGER.debug("Recording of %s s started at %s s", length, position)
+
+        if not await self._async_zap(locator, begin):
+            return False
+        self.async_update_listeners()
+        return True
 
     def _show_switched_off(self) -> None:
         """Show the TV as off in every entity at once, now that it has accepted the power-off key."""
@@ -1216,6 +1477,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.artwork = None
         self._event_locator = None
         self._event_expires = 0.0
+        if self.is_timeshift:
+            self.playback_mode = None
+        self._forget_playback()
+        self._recorder_keys = []
 
     async def _async_update_events(self) -> None:
         """Fetch current/next programme when the channel changes or the programme ends.
@@ -1229,6 +1494,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.next_event = {}
             self.artwork = None
             self._event_locator = None
+            return
+        if self.is_timeshift:
+            await self._async_update_delayed_events(channel)
             return
 
         now = time.time()
@@ -1263,9 +1531,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self.artwork = artwork
 
-        start = current.get("start")
-        duration = current.get("duration")
-        end = start + duration if start is not None and duration else None
+        end = _event_end(current)
         if end and end > now:
             # Re-check just after the programme ends
             self._event_expires = end + 5
@@ -1280,6 +1546,55 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             current.get("name"),
             following.get("name"),
         )
+
+    async def _async_update_delayed_events(self, channel: dict[str, str]) -> None:
+        """The programme that was on air when the picture on the screen was broadcast.
+
+        The TV's own now and next are about live TV. The guide is copied once, when timeshift
+        begins: the TV may drop programmes that are over.
+        """
+        if self._timeshift_guide is None:
+            self._timeshift_guide = []
+            try:
+                guide = await self.async_get_guide(channel, include_ended=True)
+            except HomeAssistantError as err:
+                _LOGGER.debug("Timeshift without a guide: %s", err)
+            else:
+                if self._left_channel(channel) or not self.is_timeshift:
+                    return
+                self._timeshift_guide = guide
+        moment = self._clock.moment_at(time.time()) if self._clock else None
+        if moment is not None:
+            current, following = self._programmes_at(moment, channel)
+        else:
+            current, following = self.current_event, self.next_event
+        if self._event_expires and (current, following) == (self.current_event, self.next_event):
+            return
+        artwork = await self.async_lookup_artwork(current.get("name"))
+        if self._left_channel(channel):
+            return
+        self.current_event, self.next_event, self.artwork = current, following, artwork
+        self._event_locator = self.current_locator
+        # Back on live TV, a programme that is over is read again
+        self._event_expires = _event_end(current) or time.time()
+
+    def _programmes_at(
+        self, moment: float, channel: dict[str, str]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The programme on air at a time and the one after it, from those known and the guide's copy."""
+        current, following = self.current_event, self.next_event
+        if self._event_locator != self.current_locator:
+            current = following = {}  # still those of the channel before
+        end = _event_end(current)
+        if end and current["start"] <= moment < end:
+            return current, following
+        on_air, after = _events_at(moment, self._timeshift_guide or [], channel)
+        end = _event_end(following)
+        if end and following["start"] <= moment < end:
+            return following, after
+        if current and not _event_end(current) and not on_air:
+            return current, following  # the TV does not say when it ends
+        return on_air, after
 
     def _left_channel(self, channel: dict[str, str]) -> bool:
         """The TV has left the channel whose programme was being read.
@@ -1312,7 +1627,20 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._reachable
 
     async def async_set_channel(self, locator: str) -> bool:
-        """Switch the TV to a given locator via ZapToMedia; from standby, it switches on with it."""
+        """Switch the TV to a channel or input; from standby, it switches on with it."""
+
+        def leave_recorder() -> None:
+            self._zapped_at = time.time()
+            self._recording_started_at = float("-inf")
+            self._recorder_keys = []
+            if self.playback_mode == "drplus":
+                self.playback_mode = None
+            self._forget_playback()
+
+        return await self._async_zap(locator, leave_recorder)
+
+    async def _async_zap(self, locator: str, accepted: Callable[[], None]) -> bool:
+        """Switch the TV to a locator via ZapToMedia; `accepted` is called once it has agreed."""
         extra = f"""
             <ltv:Player>0</ltv:Player>
             <ltv:Locator>{escape(locator)}</ltv:Locator>
@@ -1320,6 +1648,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         resp = await self._safe_request("ZapToMedia", extra_xml=extra)
 
         ok = bool(resp)  # ZapToMedia gives an empty but syntactically valid response on success
+        if ok:
+            accepted()
         if ok and self.is_off:
             # Nothing to show until the TV reports on; the polls find the channel then
             self._follow_power_on(self._begin_start())
@@ -1421,22 +1751,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             programmes = await self.async_get_guide(channel)
         except HomeAssistantError:
             return {}, {}
-        now = time.time()
-
-        def event(programme: Optional[dict[str, Any]]) -> dict[str, Any]:
-            if not programme:
-                return {}
-            return {
-                "name": programme["title"],
-                "info": programme["description"] or "",
-                "start": programme["start"],
-                "duration": programme["end"] - programme["start"],
-                "locator": channel["locator"],
-            }
-
-        on_now = next((p for p in programmes if p["start"] <= now < p["end"]), None)
-        after = next((p for p in programmes if p["start"] >= (on_now["end"] if on_now else now)), None)
-        return event(on_now), event(after)
+        return _events_at(time.time(), programmes, channel)
 
     async def _async_name_timers(self, timers: list[dict[str, Any]]) -> None:
         """Give timers the TV left as "Recording" the title of the programme they cover.
@@ -1499,7 +1814,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         now = time.time()
         if programme:
-            if tv_channel is self.current_channel and self.current_event:
+            # During timeshift, the programme on the screen can be over
+            if tv_channel is self.current_channel and self.current_event and not self.is_timeshift:
                 current, nxt = self.current_event, self.next_event
             else:
                 current, nxt = await self._async_events_from_guide(tv_channel)
@@ -1657,6 +1973,33 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if recordings is None:
             raise HomeAssistantError("The Loewe TV didn't send its recordings")
         return recordings
+
+
+def _event_end(event: dict[str, Any]) -> Optional[int]:
+    """When a programme ends, as Unix time; None if the TV does not say."""
+    start, duration = event.get("start"), event.get("duration")
+    return start + duration if start is not None and duration else None
+
+
+def _events_at(
+    moment: float, programmes: list[dict[str, Any]], channel: dict[str, str]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The programme of a guide that is on air at a time and the one after it, as parse_event dicts."""
+
+    def event(programme: Optional[dict[str, Any]]) -> dict[str, Any]:
+        if not programme:
+            return {}
+        return {
+            "name": programme["title"],
+            "info": programme["description"] or "",
+            "start": programme["start"],
+            "duration": programme["end"] - programme["start"],
+            "locator": channel["locator"],
+        }
+
+    on_air = next((p for p in programmes if p["start"] <= moment < p["end"]), None)
+    after = next((p for p in programmes if p["start"] >= (on_air["end"] if on_air else moment)), None)
+    return event(on_air), event(after)
 
 
 def _local_datetime(value: datetime) -> datetime:

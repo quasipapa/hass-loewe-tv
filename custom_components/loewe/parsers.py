@@ -1,4 +1,4 @@
-# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, list of sound outputs, MAC addresses for Wake-on-LAN, channel titles.
+# Modified in 2026 by quasipapa (based on gadgetbazza/hass-loewetv-remoteapi): sound output (HDMI-CEC amplifier) from GetSettings, list of sound outputs, MAC addresses for Wake-on-LAN, channel titles, where a recording goes on.
 # Licensed under the Apache License 2.0; see LICENSE.
 """Response parsers for Loewe TV SOAP API."""
 
@@ -481,7 +481,8 @@ def parse_recordings(xml: Optional[str]) -> Optional[list[dict[str, Any]]]:
     Parse GetDRPlusArchive into the recorder's recordings, newest first.
 
     Each is {"locator", "title", "subtitle", "channel", "start" (Unix time),
-    "duration" (seconds), "image"}. None if the reply has no archive list.
+    "duration" (seconds), "resume" (where the TV goes on with it, in seconds),
+    "image"}. None if the reply has no archive list.
     """
     resp = _extract_response_body(xml)
     if resp is None or _find(resp, "ResultItemDRPlusFragment") is None:
@@ -511,6 +512,12 @@ def parse_recordings(xml: Optional[str]) -> Optional[list[dict[str, Any]]]:
                 duration = int(hours) * 3600 + int(minutes) * 60 + int(float(seconds))
             except ValueError:
                 pass
+        resume = None
+        if position := text(item, "ResumePos"):  # milliseconds
+            try:
+                resume = int(position) / 1000
+            except ValueError:
+                pass
         recordings.append({
             "locator": locator,
             "title": full_title(text(item, "Title") or "Recording", text(item, "Subtitle")),
@@ -518,6 +525,7 @@ def parse_recordings(xml: Optional[str]) -> Optional[list[dict[str, Any]]]:
             "channel": text(item, "ServiceName"),
             "start": start,
             "duration": duration,
+            "resume": resume,
             "image": text(item, "ImageUrl"),
         })
     return sorted(recordings, key=lambda r: r["start"] or 0, reverse=True)

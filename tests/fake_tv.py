@@ -14,10 +14,13 @@ import re
 from typing import Any
 from xml.sax.saxutils import quoteattr
 
+from custom_components.loewe.const import LOEWE_HDR_CODES
+
 from .test_channel_lists import AV, CHANNEL_LISTS, CHANNELS
 
 HOST = "192.0.2.1"
 HDMI = CHANNELS[AV][1]["locator"]
+RECORDER_KEYS = {str(code): key for key, code in LOEWE_HDR_CODES.items()}
 
 
 def _answer(action: str, body: str) -> str:
@@ -66,7 +69,14 @@ class FakeTV:
         self.reachable = True
         self.power = "tv"  # "idle": standby
         self.locator = ""
-        self.mode = "tv"  # "drplus": a recording
+        self.mode = "tv"  # "drplus": a recording or timeshift
+        # HdrPlayerState and HdrSpeed of GetCurrentStatus. Without a player state of its own
+        # it is "idle" or, in mode "drplus", "playback"
+        self.player_state: str | None = None
+        self.speed = "play"
+        self.reports_player = True  # False: a TV that does not send the two fields
+        self.recordings_in_progress: set[str] = set()  # locators of recordings still being made
+        self._live = ""  # the channel to go back to from the recorder
         self.lists = [{"name": lst["name"], "view": lst["view"]} for lst in CHANNEL_LISTS]
         self.channels: dict[str, list[dict[str, str]]] = copy.deepcopy(CHANNELS)
         self.unanswered: set[str] = set()  # actions and views it doesn't answer
@@ -117,7 +127,7 @@ class FakeTV:
         if action in self.falsely_empty or self.session_expired:
             return _empty(action)
         if action == "GetCurrentStatus":
-            return _answer(action, f"<Power>{self.power}</Power>")
+            return _answer(action, f"<Power>{self.power}</Power>{self._player()}")
         if action == "GetCurrentPlayback":
             return _answer(action, f"<Mode>{self.mode}</Mode><Locator>{self.locator}</Locator>")
         if action == "GetListOfChannelLists":
@@ -129,7 +139,11 @@ class FakeTV:
         if action == "GetChannelList":
             return await self._channel_list(body)
         if action == "ZapToMedia":
-            self.locator = re.search(r"Locator>([^<]*)<", body)[1]
+            locator = re.search(r"Locator>([^<]*)<", body)[1]
+            if locator.startswith("drplus://"):
+                self.start_recording(in_progress=locator in self.recordings_in_progress)
+            else:
+                self.go_live(locator)
             self._switch_on()  # a channel switches it on from standby
             return _answer(action, "")
         if action == "InjectRCKey":
@@ -139,6 +153,40 @@ class FakeTV:
         if action == "SetSetting":
             return self._set_setting(body)
         return _answer(action, self.bodies.get(action, "<Value>0</Value>"))
+
+    def _player(self) -> str:
+        if not self.reports_player:
+            return ""
+        state = self.player_state or ("playback" if self.mode == "drplus" else "idle")
+        return f"<HdrPlayerState>{state}</HdrPlayerState><HdrSpeed>{self.speed}</HdrSpeed>"
+
+    def start_recording(self, *, in_progress: bool = False) -> None:
+        """Play a recording, as if chosen from the TV's list; one still being made looks like timeshift."""
+        if self.mode == "tv":
+            self._live = self.locator
+        self.mode, self.speed = "drplus", "play"
+        self.locator = "" if in_progress else "[DR+ URI]"
+        self.player_state = "timeshift_playback" if in_progress else "playback"
+
+    def go_live(self, locator: str | None = None) -> None:
+        """Show a channel or input live; by default the one before timeshift or a recording."""
+        self.mode, self.player_state, self.speed = "tv", None, "play"
+        self.locator = locator or self._live
+
+    def press(self, key: str) -> None:
+        """A recorder key, as on the TV's own remote; pause toggles, and play starts timeshift too."""
+        if self.mode == "tv":
+            if key not in ("pause", "play") or not self.locator.startswith("channel://") or self.locator == HDMI:
+                return
+            self._live, self.locator = self.locator, ""
+            self.mode, self.player_state = "drplus", "timeshift_playback"
+            self.speed = key
+        elif key == "pause":
+            self.speed = "play" if self.speed == "pause" else "pause"
+        elif key == "play":
+            self.speed = "play"
+        elif key == "stop":
+            self.go_live()
 
     def _settings(self) -> str:
         output = self.sound_output
@@ -162,7 +210,7 @@ class FakeTV:
             self.power, self._booting = "tv", self.boot_checks
 
     def _key(self, body: str) -> str | None:
-        """React to the discrete power keys; every other key is only noted and answered."""
+        """React to the discrete power keys and the recorder's; every other key is only noted and answered."""
         if 'alphabet="l2700" value="22"' in body:
             self._switch_on()
         elif 'alphabet="l2700" value="25"' in body:
@@ -172,7 +220,10 @@ class FakeTV:
                 self.reachable = False
             else:
                 self.power = "idle"
-        self.accepted_keys.append(re.search(r'value="(\d+)"', body)[1])
+        code = re.search(r'value="(\d+)"', body)[1]
+        if 'alphabet="l2700-hdr"' in body:
+            self.press(RECORDER_KEYS.get(code, ""))
+        self.accepted_keys.append(code)
         return _empty("InjectRCKey") if self.empty_key_answers else _answer("InjectRCKey", "")
 
     async def _channel_list(self, body: str) -> str | None:

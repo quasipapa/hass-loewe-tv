@@ -125,6 +125,23 @@ Rejected:
 - *Asking for the archive in every poll to read `ResumePos`*: a list of all recordings every 10 s, and nothing for timeshift.
 - *Showing the last known delay after fast forward*: skipping advertisements is the usual case, and the number would then simply be wrong.
 
+### 9. The TV reports a change a moment late
+The TV reported a pause up to 3.3 s after the key, and the card asks about a second after it. For 5 seconds after a change made from Home Assistant, an answer that still describes the time before is therefore not final:
+- After a change of channel or the start of a recording, a poll that still finds the old state leaves everything as it is.
+- A key counts as sent "since the poll before" also if it was sent up to 5 s before that poll.
+- If the first poll after a pause or play key contradicts the key and the next one confirms it, the change is dated to the key.
+
+If playback is stopped from Home Assistant and live TV is paused again before the next poll, this is a new timeshift with a delay of its own. Timeshift that is found more than 30 s after the last answer has no known beginning, and therefore no delay.
+
+The archive names title and channel too. A recording started by an automation, without the media browser, gets them from there.
+
+A recording has a position only once the TV reports `playback`, because the archive does not say whether a recording is still being made. If `ResumePos` is missing or not before the end, the position is not known.
+
+### 10. Room for bar and note in two and three columns
+There the whole description is shown, so it cannot give way to the note. The note stands below the description, directly above the playback keys, and it and the bar keep their place while they are empty.
+
+Rejected: *the note next to the bar in one line*: in three columns it would leave about 60 px for the bar.
+
 ## Risks / Trade-offs
 
 - [While the TV is recording, live TV is paused with the TV's own remote and played on before the next poll] → shown as the recording until the TV is back on live TV. Accepted by the maintainer: it needs a pause shorter than one poll interval during a recording.

@@ -271,6 +271,16 @@ async def test_channel_in_favourites_and_full_list_is_shown_in_both(hass, fake_t
     assert _state(hass, ALL_DVBT_ID) == "22. ZDF"
 
 
+async def test_channel_stays_selected_while_live_tv_is_paused(hass, fake_tv, loewe_entry):
+    fake_tv.locator = SAT_ARTE["locator"]
+    coordinator = await _set_up(hass, loewe_entry)
+    for key in ("pause", "play"):
+        fake_tv.press(key)
+        await _poll(hass, coordinator)
+        assert _state(hass, FAV_SAT_ID) == "11. arte HD"
+        assert _state(hass, FAV_DVBT_ID) == STATE_UNKNOWN
+
+
 @pytest.mark.parametrize("change", [{"locator": HDMI}, {"locator": "[DR+ URI]", "mode": "drplus"}, {"power": "idle"}])
 async def test_no_channel_for_an_input_a_recording_or_a_tv_that_is_off(hass, fake_tv, loewe_entry, change):
     fake_tv.locator = SAT_ARTE["locator"]
