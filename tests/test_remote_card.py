@@ -33,6 +33,7 @@ from .fake_tv import HDMI, FakeTV
 from .test_cache import _png
 from .test_channel_lists import DVBT_ZDF, SAT_ARTE, SAT_ERSTE, SCAN_DVBT, _poll, _restart, _set_up
 from .test_channel_selects import FAV_DVBT_ID, FAV_SAT_ID, _options, _state
+from .test_playback import Evening, _archive, _timers
 from .test_remote_keys import SINGLE, _key
 
 REPOSITORY = Path(__file__).parents[1]
@@ -1134,6 +1135,272 @@ async def test_playback_keys_of_a_recording(hass, tv, fake_tv, dashboard):
     await until(lambda: _state(hass, TV) == "playing")
     await _press(card, fake_tv, "Rewind", "Fast forward", "Stop")
     assert _keys(fake_tv) == ["pause", "play", "rewind", "fast_forward", "stop"]
+
+
+# ---------- Timeshift, and the progress bar ----------
+
+@pytest.fixture
+async def evening(hass, dashboard, fake_tv, loewe_entry, aioclient_mock, clock):
+    """Starts an evening on arte HD some minutes ago, so that the browser's time fits its end.
+
+    The programme "Karambolage" is on for 60 minutes from the start, unless said otherwise.
+    """
+    aioclient_mock.get("https://api.tvmaze.com/search/shows", json=[])  # no artwork
+    fake_tv.locator = SAT_ARTE["locator"]
+
+    async def begin(minutes_ago: float, title: str = "Karambolage") -> Evening:
+        clock(-minutes_ago * 60)
+        _timers(fake_tv)
+        evening = Evening(hass, fake_tv, clock)
+        evening.schedule = [(title, 0, 60), ("ARTE Journal", 60, 120), ("Tracks", 120, 180)]
+        evening.broadcast()
+        evening.coordinator = await _set_up(hass, loewe_entry)
+        return evening
+
+    return begin
+
+
+def _bar(card: Locator) -> Locator:
+    return card.get_by_role("progressbar", name="Progress")
+
+
+async def _assert_bar(card: Locator, played: float, live: float) -> None:
+    """How much of the bar each part fills; at least the last minute can be on its way."""
+    await expect(_bar(card)).to_be_visible()
+    shown = await _bar(card).evaluate(
+        "bar => ['div:not(.live)', '.live'].map(part =>"
+        " bar.querySelector(part).getBoundingClientRect().width / bar.getBoundingClientRect().width)"
+    )
+    assert shown == pytest.approx([played, live], abs=0.02)
+
+
+def _hint(card: Locator) -> Locator:
+    return card.locator(".hint span")
+
+
+async def _places(card: Locator) -> dict[str, dict]:
+    """Where every key is."""
+    return await card.evaluate(
+        "card => Object.fromEntries([...card.shadowRoot.querySelectorAll('[data-element] button:not(.text)')]"
+        ".filter(key => key.offsetParent)"
+        ".map((key, index) => [index, JSON.stringify(key.getBoundingClientRect())]))"
+    )
+
+
+async def test_bar_on_live_tv(evening, dashboard):
+    await evening(15)
+    card = await dashboard.open()
+    await _assert_bar(card, 0.25, 0.25)
+    await expect(_bar(card)).to_have_attribute("aria-valuetext", "15 of 60 minutes")
+    await expect(card.locator(".hint")).to_be_hidden()
+
+    width = "bar => parseFloat(bar.lastChild.style.width)"
+    before = await _bar(card).evaluate(width)
+    async with asyncio.timeout(8):
+        while await _bar(card).evaluate(width) <= before:  # Home Assistant reports nothing new
+            await asyncio.sleep(0.2)
+
+
+@pytest.mark.parametrize("dark", [False, True])
+async def test_bar_during_timeshift(evening, dashboard, dark):
+    tonight = await evening(30)
+    await tonight.later(15)
+    await tonight.key("pause")
+    await tonight.later()
+    await tonight.later(15)
+    card = await dashboard.open(dark=dark)
+    await _assert_bar(card, 0.25, 0.5)
+    await expect(_bar(card)).to_have_attribute("aria-valuetext", "15 of 60 minutes, 15 minutes behind live")
+
+    # The parts differ in brightness: track, live TV, played
+    shades = await _bar(card).evaluate("""bar => {
+        const context = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d');
+        const paint = (node) => {
+            const style = getComputedStyle(node);
+            context.globalAlpha = style.opacity;
+            context.fillStyle = style.backgroundColor;
+            context.fillRect(0, 0, 1, 1);
+            const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+            return 0.21 * red + 0.72 * green + 0.07 * blue;
+        };
+        paint(bar.closest('ha-card'));
+        return [bar, bar.querySelector('.live'), bar.querySelector('div:not(.live)')].map(paint);
+    }""")
+    assert abs(shades[0] - shades[1]) > 15 and abs(shades[1] - shades[2]) > 15
+
+
+async def test_bar_when_the_programme_is_over_on_live_tv(evening, dashboard):
+    tonight = await evening(70)
+    await tonight.later(15)
+    await tonight.key("pause")
+    await tonight.later()
+    await tonight.later(55)
+    card = await dashboard.open()
+    await _assert_bar(card, 0.25, 1)
+    await expect(card).to_contain_text("Karambolage")
+
+
+async def test_bar_of_a_recording(evening, fake_tv, dashboard):
+    tonight = await evening(60)
+    _archive(fake_tv)
+    await tonight.play_recording()
+    await tonight.later(45)
+    await tonight.player("media_pause")
+    await tonight.later(15)
+    card = await dashboard.open()
+    await expect(card).to_contain_text("Tatort")
+    await _assert_bar(card, 0.5, 0.5)
+    await expect(_bar(card)).to_have_attribute("aria-valuetext", "45 of 90 minutes")
+    await expect(_hint(card)).to_have_text("Paused")
+
+    await tonight.player("media_play")
+    await expect(card.locator(".hint")).to_be_hidden()
+
+
+async def test_no_bar_after_winding(evening, fake_tv, dashboard):
+    tonight = await evening(30)
+    await tonight.key("pause", "play")
+    await tonight.later(20)
+    card = await dashboard.open()
+    await expect(_bar(card)).to_be_visible()
+    await tonight.key("pause")
+    await tonight.later(10)
+    await tonight.key("play")
+    await tonight.key("fast_forward")
+    await tonight.later(1)
+    await expect(_hint(card)).to_have_text("Time-shifted · 8 min behind live")
+    await expect(_bar(card)).to_be_visible()
+    fake_tv.speed = "forw_fast_medium"
+    await tonight.later(10)
+    await expect(_bar(card)).to_be_hidden()
+    await expect(_hint(card)).to_have_text("Time-shifted")
+    await expect(card).to_contain_text("Karambolage")
+
+
+@pytest.mark.parametrize(("width", "card_width"), [(390, 340), (1280, 900), (1280, 700)])
+async def test_note_with_the_delay(evening, dashboard, width, card_width):
+    tonight = await evening(130)
+    await tonight.key("pause")
+    await tonight.later()
+    await tonight.later(12)
+    card = await dashboard.open(width=width, card_width=card_width)
+    await expect(_hint(card)).to_have_text("Paused · 12 min behind live")
+    await expect(card.locator("[data-element=programme]")).to_contain_text("Karambolage")
+    await expect(_channel(card)).to_have_value("11. arte HD")
+
+    await tonight.later(108)
+    await tonight.key("play")
+    await tonight.later()
+    await expect(_hint(card)).to_have_text("Time-shifted · 120 min behind live")
+    assert await _hint(card).evaluate("note => note.scrollWidth <= note.clientWidth")  # not shortened
+
+    await tonight.key("stop")
+    await tonight.later(1)
+    await expect(_hint(card)).to_have_text("")
+
+
+@pytest.mark.parametrize("title", ["Karambolage", LONG_TITLE])
+@pytest.mark.parametrize("description", ["", "Kurz", LONG_TEXT])
+@pytest.mark.parametrize("card_width", [390, 700, 1000])
+async def test_no_key_moves_during_timeshift(evening, fake_tv, dashboard, monkeypatch, card_width, title, description):
+    broadcast = Evening.broadcast
+
+    def with_description(self) -> None:
+        broadcast(self)
+        for action in ("GetCurrentEvent", "CreateIterator"):
+            self.tv.bodies[action] = self.tv.bodies[action].replace(f"Text zu {title}", description)
+
+    monkeypatch.setattr(Evening, "broadcast", with_description)
+    tonight = await evening(30, title)
+    card = await dashboard.open(width=1280, card_width=card_width)
+    await expect(card).to_contain_text(title)
+    await expect(_bar(card)).to_be_visible()
+    before = await _places(card)
+    columns = await _columns(card)
+
+    for key, delay, note in (
+        ("pause", 5, "Paused · 5 min behind live"),
+        ("play", 5, "Time-shifted · 5 min behind live"),
+        ("held", 5, "Time-shifted"),
+    ):
+        if key == "held":
+            fake_tv.speed = "forw_fast_medium"
+        else:
+            await tonight.key(key)
+        await tonight.later()
+        await tonight.later(delay)
+        await expect(_hint(card)).to_have_text(note)
+        assert await _places(card) == before
+        assert await _columns(card) == columns
+    await tonight.key("stop")
+    await tonight.later(1)
+    await expect(_bar(card)).to_be_visible()
+    assert await _places(card) == before
+
+
+@pytest.mark.parametrize("amplifier", [None, "Ein Verstärker mit einem langen Namen"])
+@pytest.mark.parametrize("width", [340, 390, 599])
+async def test_card_fits_on_a_phone_during_timeshift(evening, fake_tv, dashboard, width, amplifier):
+    if amplifier:
+        fake_tv.sound_outputs, fake_tv.sound_output = ["#3002", amplifier], 1
+    tonight = await evening(30, LONG_TITLE)
+    fake_tv.bodies["GetCurrentEvent"] = fake_tv.bodies["GetCurrentEvent"].replace("Text zu", LONG_TEXT)
+    tonight.coordinator._event_expires = 0  # read the programme again
+    await _poll(tonight.hass, tonight.coordinator)
+    await tonight.key("pause")
+    await tonight.later()
+    await tonight.later(20)
+    card = await dashboard.open(width=width, card_width=width)
+    await expect(_hint(card)).to_have_text("Paused · 20 min behind live")
+    await expect(_bar(card)).to_be_visible()
+    assert (await card.locator("ha-card").bounding_box())["height"] <= 640
+    await _assert_nothing_cut_off(card)
+
+
+async def test_stop_key_during_timeshift(evening, fake_tv, dashboard):
+    tonight = await evening(30)
+    card = await dashboard.open()
+    await expect(_button(card, "Stop")).to_have_attribute("title", "Stop")
+    await tonight.key("pause")
+    await tonight.later(20)
+    await expect(_button(card, "Back to live")).to_have_attribute("title", "Back to live")
+    await expect(_button(card, "Stop")).to_have_count(0)
+    await _press(card, fake_tv, "Back to live")
+    assert _keys(fake_tv)[-1] == "stop"
+    await expect(_button(card, "Stop")).to_be_visible()
+    await expect(_button(card, "Back to live")).to_have_count(0)
+
+
+async def test_note_soon_after_the_pause_key(evening, fake_tv, dashboard):
+    """Without a poll: the card has the state read again."""
+    await evening(0)
+    card = await dashboard.open()
+    await _press(card, fake_tv, "Pause")
+    await expect(_hint(card)).to_have_text("Paused", timeout=3000)
+    await expect(card).to_contain_text("Karambolage")
+
+
+@pytest.mark.parametrize("recording", [False, True])
+async def test_several_playback_keys_lead_to_one_update(evening, fake_tv, dashboard, recording):
+    tonight = await evening(0)
+    if recording:
+        fake_tv.start_recording()
+        await tonight.later()
+    card = await dashboard.open()
+    await expect(_button(card, "Pause")).to_be_enabled()
+    polls = fake_tv.count("GetCurrentPlayback")
+    await _press(card, fake_tv, "Pause", "Play", "Fast forward")
+    assert fake_tv.count("GetCurrentPlayback") == polls
+    await until(lambda: fake_tv.count("GetCurrentPlayback") > polls)
+    await asyncio.sleep(1.5)
+    assert fake_tv.count("GetCurrentPlayback") == polls + 1
+
+
+async def test_another_key_does_not_cancel_the_update(evening, fake_tv, dashboard):
+    await evening(0)
+    card = await dashboard.open()
+    await _press(card, fake_tv, "Pause", "Info")
+    await expect(_hint(card)).to_have_text("Paused", timeout=3000)
 
 
 # ---------- Failures ----------

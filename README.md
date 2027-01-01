@@ -29,6 +29,7 @@ The integration is Barry's (gadgetbazza) work: the SOAP protocol, the pairing, t
 - **Choosing the sound output**: a select entity switches the TV's sound between its own speakers and the amplifier, which stays on (see [Choosing the sound output](#choosing-the-sound-output)).
 - **Switching on over WLAN**: Wake-on-LAN reaches a TV on WLAN too, and the power-on key waits until the TV answers (see [Switching on from standby](#switching-on-from-standby)).
 - **Status of the TV**: a sensor tells standby, starting and unreachable apart, and a key that does not reach the TV is reported as an error (see [Status of the TV](#status-of-the-tv) and [When a key does not arrive](#when-a-key-does-not-arrive)).
+- **Paused live TV stays live TV**: channel and programme stay visible while live TV is paused or watched with a delay, with the delay and the position (see [Paused live TV](#paused-live-tv)).
 - **Drop-down lists of channels** for dashboards: one select entity per favourites list and per full channel list, filled also while the TV is off (see [Choosing channels from a list](#choosing-channels-from-a-list)).
 - **Finding the TV on the network**: Home Assistant discovers the TV by DHCP and follows its new IP address; it can also be added by host name (see [Finding the TV on the network](#finding-the-tv-on-the-network)).
 
@@ -55,11 +56,27 @@ How this project is developed (specs with [OpenSpec](https://github.com/Fission-
 - Source selection (HDMI, AV, tuner etc)
 - Now playing: channel name, programme title, duration/progress and next programme (from the TV's EPG)
 - Programme artwork from [TVmaze](https://www.tvmaze.com/), and optionally [TMDB](https://www.themoviedb.org/) (see [Programme artwork](#programme-artwork))
-- State is `playing` while tuned to a TV channel or playing a recording, `on` for other inputs and `off` in standby
-- **Playing a recording:** play, pause, stop, and fast-forward / rewind (HA's next / previous track; each press steps the speed up, play returns to normal speed). Content type `episode`. A recording started from HA's media browser also shows its title, channel and artwork; one started on the TV itself shows as "Recording", because the TV doesn't say which recording is playing. The TV doesn't report pause either, so `paused` is what HA last sent. Stop ends the recording and opens the TV's main menu over the input it was last on, as the remote's stop key does; the media player then reports that input
+- State is `playing` while tuned to a TV channel or playing a recording, `paused` while the TV reports that live TV or a recording is paused, whoever paused it, `on` for other inputs and `off` in standby
+- **Pausing live TV** (timeshift): channel, programme and picture stay, also while you watch on with a delay. See [Paused live TV](#paused-live-tv)
+- **Playing a recording:** play, pause, stop, and fast-forward / rewind (HA's next / previous track; a press jumps by two minutes at first, further after several presses). Source `Recording`, content type `episode`. A recording started from HA's media browser also shows its title, channel and artwork. Length and position are shown if it was never played before: with others, the TV goes on where they were stopped or begins again, and doesn't say which. One started on the TV itself shows as "Recording", because the TV doesn't say which recording is playing. If the TV is still making the recording, the title and channel come from its timer, and there is no position. Stop ends the recording and opens the TV's main menu over the input it was last on, as the remote's stop key does; the media player then reports that input
 - Media browser with **Favourites**, **All channels** and **Inputs**, with channel logos; select a channel to switch to it. A TV with several tuners (e.g. DVB-T and satellite) gets one folder per channel list
 - **Recordings** in the media browser: the DR+ recorder's recordings (title, channel, date, length, thumbnail); select one to play it on the TV. Thumbnails are the [programme artwork](#programme-artwork) from TMDB when set up and matched; otherwise the TV's own thumbnail, a frame from the start that the TV only makes once the recording has been played
 - **Guide** in the media browser, with channel logos and programme artwork: about a week of programmes per channel from the TV's own guide, with **Record** (and **Watch** for what's on now) on each programme (see [Programme guide](#programme-guide))
+
+#### Paused live TV
+When you pause live TV, the TV records it and plays from its recorder from then on (timeshift). You can pause with the [card](#remote-control-card), with `remote.send_command` and the key `pause`, or with the TV's own remote. Until the TV is back on live TV, the media player
+
+- keeps the channel, the source `TV` and the content type `channel`
+- is `paused` or `playing`, about 5 seconds after a key from Home Assistant at the latest, and offers play, pause, stop, fast-forward and rewind. Stop returns to live TV
+- shows the programme that belongs to the picture: the title changes when the delayed picture reaches the next programme, not when that starts on air
+- has the attribute `timeshift: true` (`false` on live TV; absent for inputs and recordings), for example for automations
+- has the attribute `timeshift_delay`: how many minutes the picture is behind live TV
+
+The TV reports neither the delay nor the position, so the integration works them out from the pauses and from the jumps with fast-forward and rewind, as measured on a Loewe Connect 32. They are an estimate: a pause with the TV's own remote is noticed up to 10 seconds late, and a jump with it not at all. During a pause, fast-forward and rewind start slow motion, which counts as paused. The delay is **not known** after winding (fast-forward or rewind held), and if Home Assistant was started while live TV was paused. Then there is no `timeshift_delay` and no position, and the programme stays as it is until the TV is back on live TV.
+
+If live TV is paused when Home Assistant starts, the channel is not known either; the media player shows "TV".
+
+While the TV is making a recording, live TV that you pause and play on with the TV's own remote within 10 seconds can show as that recording until the TV is back on live TV: the TV reports the same for both.
 
 ### Remote
 - Exposes a full `remote` entity
@@ -82,7 +99,7 @@ Key names for `remote.send_command` (case-insensitive), or any numeric l2700 key
 | Colour keys | `red`, `green`, `yellow`, `blue` |
 | TV features | `epg`, `epg_star`, `ttx`, `recordings` (DR+ archive), `timer`, `tv_mode`, `radio_mode`, `radio`, `pip`, `pip_hash`, `pic`, `sound`, `aspect` |
 | Inputs | `hdmi1`–`hdmi4`, `av1`–`av3`, `avs`, `vga`, `comp`, `video`, `spdif_in` |
-| Recorder / player | `play`, `pause`, `stop`, `rewind` (`rew`), `fast_forward` (`ff`), `record` (`rec`). Sent in the TV's separate `l2700-hdr` key alphabet. They also work on live TV, where pause starts the TV's timeshift; the media player itself only offers transport controls for recordings, because during timeshift the TV still reports the live channel |
+| Recorder / player | `play`, `pause`, `stop`, `rewind` (`rew`), `fast_forward` (`ff`), `record` (`rec`). Sent in the TV's separate `l2700-hdr` key alphabet. They also work on live TV, where pause and play start the TV's timeshift (see [Paused live TV](#paused-live-tv)); the media player itself offers transport controls only for recordings and during timeshift |
 
 While the TV plays through an amplifier over HDMI (ARC/CEC), the TV passes `vol_up`, `vol_down` and `mute` on to it (see [External amplifier](#external-amplifier)).
 
@@ -167,7 +184,7 @@ The condition prevents most errors, but not all. The error itself does not chang
 ### Sensors
 - **Status**: whether the TV is on, in standby, starting, or cannot be reached (see [Status of the TV](#status-of-the-tv))
 - **Current Service**: the channel name, or the input name (e.g. HDMI 1)
-- **Current Programme**: the programme on the current channel, with start/end times, description and next programme as attributes
+- **Current Programme**: the programme on the current channel ([while live TV is paused](#paused-live-tv), the one on the screen), with start/end times, description and next programme as attributes
 - **Scheduled Recordings**: the number of recording timers on the TV's DR+ recorder; the `recordings` attribute lists each one (title, channel, start, end, `repeat` (`weekdays`, `daily`, `weekly` or `series`), whether it is recording now or in conflict, and `series_episode` for the episode timers a series recording creates), and `recording_now` is true while one is recording. Read about once a minute while the TV answers, when the TV is switched off, and straight after `loewe.record`. While the TV does not answer, timers whose end has passed are left out; a repeating one is back as soon as the TV reports it again
 
 ### Binary sensors
@@ -283,7 +300,8 @@ data:
   repeat: weekdays         # or daily; leave out for a one-off
 ```
 
-- `programme` (current/next) uses the channel the TV is showing, or the `channel` given. For
+- `programme` (current/next) uses the channel the TV is showing, or the `channel` given, and
+  the programmes on air now, also while live TV is paused. For
   anything later, pick it in the media browser's [Guide](#programme-guide), or give a start time.
 - The TV titles these timers "Recording"; the integration shows the programme's title from the
   guide instead, and the finished recording gets the programme's title on the TV.
@@ -514,7 +532,7 @@ The card **Loewe TV remote** comes with the integration and works as the TV's re
 
 | Phone | Tablet or notebook |
 |---|---|
-| <img src="images/remote-control-card-phone.png" alt="The card on a phone: one column with the channel drop-down, volume, programme and all keys" width="300"> | <img src="images/remote-control-card-wide.png" alt="The card on a wide screen: three columns, with inputs, digits and extras visible" width="560"> |
+| <img src="images/remote-control-card-phone.png" alt="The card on a phone: one column with the channel drop-down, volume, the paused programme with its progress bar, and all keys" width="300"> | <img src="images/remote-control-card-wide.png" alt="The card on a wide screen: three columns, with inputs, digits and extras visible" width="560"> |
 
 ### Adding the card
 1. Open a dashboard and select **Edit dashboard**, then **Add card**.
@@ -526,9 +544,11 @@ Right after the integration was installed for the first time, reload the page in
 ### What it shows
 - **Power**, the channel's logo and a **drop-down list of channels**
 - **Volume**: a slider, or volume keys while an amplifier without its own media player plays the sound (see [External amplifier](#external-amplifier)); mute; and, if the TV lists an amplifier, a switch between the TV speakers and the amplifier
-- **Programme**: title and description. On a phone the description is shortened; press it to read all of it
+- **Programme**: title, progress bar and description. On a phone the description is shortened; press it to read all of it
+- The **progress bar** shows how far the programme or recording on the screen has got. While live TV is paused or watched with a delay, a fainter part shows how far live TV has got. There is no bar if the position is not known, for example after winding with fast-forward held (see [Paused live TV](#paused-live-tv)). You cannot move to another position with it, because the TV has no working command for that
+- A **note** while live TV or a recording is paused, or live TV is watched with a delay, such as "Paused · 12 min behind live"
 - **D-pad** with volume keys on the left and channel keys on the right; **back** (one step back), **menu**, **home**, **info** and **EPG**; the **colour keys**
-- **Playback keys**, for recordings and live TV. While a recording plays, they move up to the programme
+- **Playback keys**, for recordings and live TV. While a recording plays, they move up to the programme. While live TV is paused or watched with a delay, the stop key is called **Back to live**
 - **Inputs**, **digits** and **extras** (teletext, recordings, timer, record, picture, sound, aspect, PiP, TV, radio). On a phone each opens in a popup
 
 The card arranges itself by its own width: one column below 600 pixels, two from 600 and three from 900.

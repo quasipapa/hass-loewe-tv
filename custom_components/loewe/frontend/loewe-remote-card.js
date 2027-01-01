@@ -16,8 +16,11 @@ const HOLD_INTERVAL = 500;
 const HOLD_LIMIT = 10000;
 const HOLD_KEYS = new Set(["vol_up", "vol_down", "up", "down", "left", "right"]);
 
-// After the last volume key, the level is read again
-const LEVEL_DELAY = 1000;
+// After the last volume or playback key, the TV's state is read again
+const STATE_DELAY = 1000;
+
+// While something plays, the progress bar moves on this often
+const PROGRESS_INTERVAL = 5000;
 
 // From these widths of the card on, it has two and three columns
 const TWO_COLUMNS = 600;
@@ -81,6 +84,8 @@ const PLAYBACK = [
   ["fast_forward", "Fast forward", "mdi:fast-forward", "media_next_track"],
 ];
 
+const PLAYBACK_KEYS = new Set(PLAYBACK.map(([key]) => key));
+
 const FEATURE_VOLUME_SET = 4; // MediaPlayerEntityFeature.VOLUME_SET
 
 const STYLE = `
@@ -135,9 +140,19 @@ const STYLE = `
   .text { font-size: 13px; line-height: 18px; color: var(--secondary-text-color); overflow-wrap: anywhere; white-space: pre-line; }
   .one .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .one .title.short { -webkit-line-clamp: 1; }
+  /* Room for the title, the bar and two lines, so that no key moves when the note comes and goes */
+  .one .programme { min-height: 68px; }
+  .bar { flex: none; position: relative; height: 4px; margin: 3px 0; border-radius: 2px; overflow: hidden; background: var(--divider-color); }
+  .bar.empty { visibility: hidden; }
+  .bar div { position: absolute; inset: 0 auto 0 0; background: var(--primary-color); }
+  .bar .live { opacity: 0.45; }
+  .hint { display: flex; gap: 4px; align-items: center; min-height: 18px; font-size: 13px; line-height: 18px; }
+  .hint ha-icon { --mdc-icon-size: 16px; }
+  .hint span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button.text { display: block; width: 100%; height: auto; padding: 0; background: none; border-radius: 4px; text-align: start; }
   button.text:active:enabled { background: none; }
   button.text > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+  button.text.short > span { -webkit-line-clamp: 1; }
   .status { display: flex; gap: 8px; align-items: center; font-size: 15px; line-height: 20px; }
 
   .dpad {
@@ -338,7 +353,8 @@ class LoeweRemoteCard extends HTMLElement {
     this._resize.disconnect();
     window.removeEventListener("blur", this._endHold);
     document.removeEventListener("visibilitychange", this._visibility);
-    clearTimeout(this._levelTimer);
+    clearTimeout(this._stateTimer);
+    clearTimeout(this._progressTimer);
     this._endHold();
     this._closePopups();
   }
@@ -402,6 +418,11 @@ class LoeweRemoteCard extends HTMLElement {
     return this._hass.states[this._tv.player];
   }
 
+  /** Live TV is paused, or watched with a delay. */
+  get _timeshift() {
+    return this._player.attributes.timeshift === true;
+  }
+
   get _recording() {
     return this._player.attributes.media_content_type === "episode";
   }
@@ -419,21 +440,29 @@ class LoeweRemoteCard extends HTMLElement {
   }
 
   _sendKey(key, options = {}) {
-    clearTimeout(this._levelTimer);
+    const changesState = key.startsWith("vol_") || PLAYBACK_KEYS.has(key);
+    if (changesState) clearTimeout(this._stateTimer);
     this._sending = this._call("remote.send_command", this._tv.remote, { command: key, ...options }).then((sent) => {
-      if (sent && key.startsWith("vol_")) this._readLevelSoon();
+      if (sent && changesState) this._readStateSoon();
       return sent;
     });
     return this._sending;
   }
 
-  _readLevelSoon() {
-    clearTimeout(this._levelTimer);
+  /** Several keys in a row lead to one update. */
+  _readStateSoon() {
+    clearTimeout(this._stateTimer);
     if (!this.isConnected) return;
-    this._levelTimer = setTimeout(
+    this._stateTimer = setTimeout(
       () => this._call("homeassistant.update_entity", this._tv.player, {}, false),
-      LEVEL_DELAY,
+      STATE_DELAY,
     );
+  }
+
+  /** One of the media player's playback actions. */
+  async _control(action) {
+    clearTimeout(this._stateTimer);
+    if (await this._call(`media_player.${action}`, this._tv.player)) this._readStateSoon();
   }
 
   /** Run an action for a control that shows its choice already; then show the actual state. */
@@ -586,7 +615,11 @@ class LoeweRemoteCard extends HTMLElement {
     const popup = this._popup("");
     const whole = h("div", { class: "text" });
     popup.content.append(whole);
-    Object.assign(this._parts, { title: h("div", { class: "title" }), popup, whole });
+    const live = h("div", { class: "live" });
+    const played = h("div");
+    const bar = h("div", { class: "bar", role: "progressbar", "aria-label": "Progress", "aria-valuemin": 0 }, live, played);
+    const hint = h("div", { class: "hint" }, icon(""), label(""));
+    Object.assign(this._parts, { title: h("div", { class: "title" }), bar, live, played, hint, popup, whole });
     this._popups.programme = popup;
     return h("div", { class: "programme" });
   }
@@ -627,11 +660,10 @@ class LoeweRemoteCard extends HTMLElement {
   }
 
   _build_playback() {
-    // For a recording, through the media player: the TV does not report a pause, so the
-    // media player only knows of one that it has sent itself
+    // For a recording, through the media player, which shows a pause at once
     this._parts.playback = PLAYBACK.map(([key, name, iconName, action]) =>
       this._iconButton(name, iconName, () =>
-        this._recording ? this._call(`media_player.${action}`, this._tv.player) : this._sendKey(key),
+        this._recording ? this._control(action) : this._sendKey(key),
       ),
     );
     return h("div", { class: "row" }, ...this._parts.playback);
@@ -701,13 +733,17 @@ class LoeweRemoteCard extends HTMLElement {
     }
     if (this._elements.programme) {
       // The shortened description is a button that shows all of it
-      const { title } = this._parts;
+      const { title, bar, hint } = this._parts;
       const description = label("");
       this._parts.description = description;
       this._parts.text =
         count === 1 ? h("button", { type: "button", class: "text" }, description) : h("div", { class: "text" }, description);
       if (count === 1) this._parts.text.addEventListener("click", () => this._parts.popup.showModal());
-      this._elements.programme.replaceChildren(title, this._parts.text, this._status);
+      // The note takes a line of the shortened description. A whole one cannot give way: there
+      // the note has a line of its own below it, and it and the bar keep their place while empty.
+      const lines = count === 1 ? [hint, this._parts.text] : [this._parts.text, hint];
+      this._parts.reserve = count > 1;
+      this._elements.programme.replaceChildren(title, bar, ...lines, this._status);
     }
 
     const nodes = columns.map((names) => {
@@ -740,6 +776,7 @@ class LoeweRemoteCard extends HTMLElement {
   // ---------- Showing the state ----------
 
   _render() {
+    clearTimeout(this._progressTimer);
     if (!this._config || !this._hass) return;
     this._tv = this._find();
     if (this._tv.note) {
@@ -770,7 +807,7 @@ class LoeweRemoteCard extends HTMLElement {
     if (this._elements.volume) this._renderVolume(on);
     if (this._elements.programme) this._renderProgramme(on);
     if (this._elements.inputs) this._renderInputs(on);
-    for (const key of this._parts.playback ?? []) key.disabled = !(this._recording ? on : keys);
+    if (this._elements.playback) this._renderPlayback(on, keys);
   }
 
   _renderPower(state) {
@@ -843,7 +880,7 @@ class LoeweRemoteCard extends HTMLElement {
   }
 
   _renderProgramme(on) {
-    const { title, text: block, description, popup, whole } = this._parts;
+    const { title, bar, hint, reserve, text: block, description, popup, whole } = this._parts;
     const { media_title: name, media_channel: channel, source, programme_description: about } = this._player.attributes;
     const shownTitle = on ? (name ?? channel ?? source ?? "") : "";
     const shownText = (on && about) || "";
@@ -853,10 +890,79 @@ class LoeweRemoteCard extends HTMLElement {
     text(description, shownText);
     attr(block, "hidden", !shownText);
 
+    const note = on ? this._note() : "";
+    const room = reserve && on && (this._recording || this._player.attributes.timeshift !== undefined);
+    attr(hint, "hidden", !note && !room);
+    attr(hint.firstChild, "hidden", !note);
+    attr(hint.firstChild, "icon", this._player.state === "paused" ? "mdi:pause" : "mdi:history");
+    text(hint.lastChild, note);
+    block.classList.toggle("short", !!note);
+    attr(bar, "hidden", !this._renderProgress(on) && !room);
+
     text(popup.head, shownTitle);
     attr(popup, "aria-label", shownTitle);
     text(whole, shownText);
     if (popup.open && !shownText) popup.close();
+  }
+
+  /** Whether live TV or a recording is paused, or how far the picture is behind live TV. */
+  _note() {
+    const paused = this._player.state === "paused";
+    if (!paused && !this._timeshift) return "";
+    const delay = this._player.attributes.timeshift_delay;
+    return (paused ? "Paused" : "Time-shifted") + (delay >= 1 ? ` · ${delay} min behind live` : "");
+  }
+
+  /**
+   * Whether there is a position to show. The bar moves on by itself: the media player only
+   * reports when playback starts and stops.
+   */
+  _renderProgress(on) {
+    clearTimeout(this._progressTimer);
+    const { bar, played, live } = this._parts;
+    const { media_duration: duration, media_position: position, media_position_updated_at: since } = this._player.attributes;
+    const known = on && duration > 0 && position != null;
+    bar.classList.toggle("empty", !known);
+    if (!known) return false;
+
+    const paused = this._player.state === "paused";
+    const now = Date.now() / 1000;
+    const within = (seconds) => Math.min(Math.max(seconds, 0), duration);
+    const at = within(paused ? position : position + now - Date.parse(since) / 1000);
+    const behind = this._timeshift ? this._behind(paused, now) : 0;
+    const percent = (seconds) => `${((100 * seconds) / duration).toFixed(2)}%`;
+    played.style.width = percent(at);
+    live.style.width = percent(within(at + behind));
+
+    const minutes = (seconds) => Math.floor(seconds / 60);
+    attr(bar, "aria-valuemax", minutes(duration));
+    attr(bar, "aria-valuenow", minutes(at));
+    const late = behind >= 60 ? `, ${minutes(behind)} minutes behind live` : "";
+    attr(bar, "aria-valuetext", `${minutes(at)} of ${minutes(duration)} minutes${late}`);
+
+    if (this.isConnected && (!paused || this._timeshift)) {
+      this._progressTimer = setTimeout(() => this._renderProgress(on), PROGRESS_INTERVAL);
+    }
+    return true;
+  }
+
+  /** Seconds behind live TV: the media player's whole minutes, and what has passed of the next one. */
+  _behind(paused, now) {
+    const minutes = this._player.attributes.timeshift_delay ?? 0;
+    if (this._delay?.minutes !== minutes) this._delay = { minutes, seconds: 0, at: now };
+    if (paused) this._delay.seconds = Math.min(59, this._delay.seconds + now - this._delay.at);
+    this._delay.at = now;
+    return minutes * 60 + this._delay.seconds;
+  }
+
+  _renderPlayback(on, keys) {
+    for (const [index, button] of this._parts.playback.entries()) {
+      button.disabled = !(this._recording ? on : keys);
+      if (PLAYBACK[index][0] !== "stop") continue;
+      const name = on && this._timeshift ? "Back to live" : "Stop";
+      attr(button, "aria-label", name);
+      attr(button, "title", name);
+    }
   }
 
   _renderInputs(on) {
