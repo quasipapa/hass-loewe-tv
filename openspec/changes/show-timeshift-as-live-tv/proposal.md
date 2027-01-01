@@ -29,8 +29,8 @@ The TV itself tells paused or time-shifted live TV (timeshift) from a recording,
 
 Out of scope:
 
-- The exact delay, and the position after rewind or fast forward: the TV reports neither. The delay is worked out from the pauses, so it is unknown after rewinding or fast forwarding, and if Home Assistant was started during timeshift. There is no progress bar then, and the programme stays as it is until the TV is back on live TV.
-- Moving to a position with the progress bar: the TV has no command for it.
+- The exact delay, and the position after winding: the TV reports neither. The delay is worked out from the pauses and jumps, so it is unknown after rewind or fast forward was held, and if Home Assistant was started during timeshift. There is no progress bar then, and the programme stays as it is until the TV is back on live TV.
+- Moving to a position with the progress bar: the TV has no working command for it.
 - Pausing live TV with the media player's own pause control. The card and `remote.send_command` do it already.
 - Naming a finished recording that was started on the TV itself: the TV does not say which one it is. One that is still being made gets its title from the timer.
 

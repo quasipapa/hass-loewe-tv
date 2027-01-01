@@ -16,6 +16,7 @@ from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.core import callback
 
 from custom_components.loewe import coordinator as coordinator_module
+from custom_components.loewe.playback import PictureClock
 
 from .browser import until
 from .fake_tv import HDMI, FakeTV
@@ -644,17 +645,101 @@ async def test_live_and_paused_again_between_two_polls(evening):
     evening.assert_timeshift("paused", delay=0)
 
 
-@pytest.mark.parametrize("key", ["rewind", "fast_forward"])
-async def test_delay_not_known_after_winding_with_home_assistant(evening, key):
+# Keys sent to a Loewe Connect 32, at the same distance, and by how much the picture moved on
+# beyond the time it played; "." is a break of 8 s
+@pytest.mark.parametrize(("keys", "distance", "measured"), [
+    ("f", 2, 122), ("ff", 1, 243), ("fff", 2, 369), ("ffff", 1, 599), ("ffff", 6.5, 612), ("fffff", 1, 844),
+    ("fffffff", 1.5, 1555), ("ffffffff", 1.5, 2036), ("fff.f", 1, 489), ("fff.b", 1, 249),
+    ("ffbb", 1, 122), ("ffffbbb", 1.5, 236), ("ffffffbbbbb", 1.5, 231), ("fffbf", 1.5, 327), ("fbfbf", 1.5, 80),
+])
+def test_jumps_as_measured(keys, distance, measured):
+    clock, now = PictureClock(at=1000, moment=0, length=2178), 1003.0
+    for key in keys:
+        if key == ".":
+            now += 8
+            continue
+        clock.follow_keys([(now, "fast_forward" if key == "f" else "rewind")])
+        now += distance
+    assert clock.moment_at(now) - (now - 1000) == pytest.approx(measured, abs=13)
+
+
+@pytest.mark.parametrize(("key", "delay"), [("fast_forward", 8), ("rewind", 12)])
+async def test_jump_during_timeshift(evening, key, delay):
+    await evening.later(20)
+    await evening.key("pause")
+    await evening.later(10)
+    await evening.key("play")
+    await evening.later(5)
+    assert evening.position == pytest.approx(55, abs=0.05)
+    await evening.key(key)
+    await evening.later(seconds=10)
+    evening.assert_timeshift("playing", delay=delay)
+    assert evening.position == pytest.approx(65 - delay, abs=0.2)
     await evening.key("pause")
     await evening.later(5)
+    evening.assert_timeshift("paused", delay=delay + 5)
+
+
+async def test_jumps_end_at_live_tv_and_where_timeshift_began(evening):
+    await evening.later(20)
+    await evening.key("pause")
+    await evening.later(3)
     await evening.key("play")
+    await evening.later(1)
+    await evening.key("rewind", "rewind")
+    await evening.later()
+    evening.assert_timeshift("playing", delay=4)
+    assert evening.position == pytest.approx(50, abs=0.05)
+    await evening.key("fast_forward", "fast_forward", "fast_forward", "fast_forward")
+    await evening.later()
+    evening.assert_timeshift("playing", delay=0)
+
+
+async def test_jump_into_the_next_programme(evening):
+    await evening.later(50)
+    await evening.key("pause")
+    await evening.later(20)
+    await evening.key("play")
+    await evening.later(9)
+    evening.assert_timeshift("playing", delay=20)
+    await evening.key("fast_forward")
+    await evening.later(seconds=10)
+    evening.assert_timeshift("playing", "Folge 1", delay=18)
+
+
+@pytest.mark.parametrize("key", ["rewind", "fast_forward"])
+async def test_slow_motion_counts_as_paused(evening, key):
+    """The same keys during a pause: the picture moves on slowly, until play is pressed."""
+    await evening.key("pause")
     await evening.later(5)
     await evening.key(key)
     await evening.later(seconds=10)
+    evening.assert_timeshift("paused", delay=5)
+    assert evening.position == pytest.approx(30, abs=0.05)
+    await evening.key("play")
+    await evening.later(5)
+    evening.assert_timeshift("playing", delay=5)
+
+
+async def test_pause_during_slow_motion_is_sent(evening):
+    await evening.key("pause", "fast_forward")
+    await evening.later(seconds=10)
+    evening.tv.accepted_keys.clear()
+    await evening.player("media_pause")
+    assert len(evening.tv.accepted_keys) == 1
+    assert evening.state == "paused"
+
+
+async def test_delay_not_known_after_a_key_was_held(evening):
+    """Held, the key winds; the TV does not say how fast."""
+    await evening.key("pause")
+    await evening.later(5)
+    await evening.key("play")
+    await evening._call("remote.send_command", REMOTE, command="fast_forward", hold_secs=1)
+    await evening.later(seconds=10)
     evening.assert_timeshift("playing", delay=None)
     evening.assert_no_position()
-    await evening.key("pause")
+    await evening.key("fast_forward", "pause")
     await evening.later(5)
     evening.assert_timeshift("paused", delay=None)
 
@@ -801,7 +886,8 @@ async def test_several_programmes_later(evening):
 
 async def test_programme_is_kept_while_the_delay_is_not_known(evening):
     await evening.later(50)
-    await evening.key("pause", "play", "fast_forward")
+    await evening.key("pause", "play")
+    evening.tv.speed = "forw_fast_medium"
     await evening.later(20)
     evening.assert_timeshift("playing", delay=None)
     await evening.key("stop")
@@ -857,39 +943,35 @@ async def test_a_pause_writes_one_state_per_minute(evening):
     assert len(written) == 5
 
 
-@pytest.mark.parametrize("resume", [0, 20])
-async def test_position_of_a_recording(evening, resume):
-    """It goes on where it was stopped, also if the list was opened before that."""
-    _archive(evening.tv, resume=7)
-    player = evening.hass.data["entity_components"]["media_player"].get_entity(PLAYER)
-    await player.async_browse_media(media_content_id="recordings")
-    _archive(evening.tv, resume=resume)
+async def test_position_of_a_recording(evening):
+    """One that was never played, or was played to the end."""
+    _archive(evening.tv)
     await evening.play_recording()
     await evening.later(10)
     assert evening.attributes["media_duration"] == 90 * MINUTE
-    assert evening.position == pytest.approx(resume + 10, abs=0.05)
+    assert evening.position == pytest.approx(10, abs=0.05)
     await evening.later(10)
     await evening.player("media_pause")
     await evening.later(10)
-    assert evening.position == pytest.approx(resume + 20, abs=0.05)
+    assert evening.position == pytest.approx(20, abs=0.05)
     await evening.player("media_play")
     await evening.later(5)
-    assert evening.position == pytest.approx(resume + 25, abs=0.05)
+    assert evening.position == pytest.approx(25, abs=0.05)
 
 
-@pytest.mark.parametrize("action", ["media_next_track", "media_previous_track"])
-async def test_no_position_after_winding_a_recording(evening, action):
+@pytest.mark.parametrize(("action", "position"), [("media_next_track", 12), ("media_previous_track", 8)])
+async def test_jump_in_a_recording(evening, action, position):
     _archive(evening.tv)
     await evening.play_recording()
     await evening.later(10)
     await evening.player(action)
-    evening.assert_no_position()
-    await evening.later(seconds=10)
+    assert evening.position == pytest.approx(position, abs=0.05)
+    await evening.later(seconds=30)
     evening.assert_recording("Tatort", channel="Das Erste")
-    evening.assert_no_position()
+    assert evening.position == pytest.approx(position + 0.5, abs=0.05)
 
 
-@pytest.mark.parametrize("resume", [None, 90])
+@pytest.mark.parametrize("resume", [None, 20, 90])
 async def test_no_position_without_a_usable_start(evening, resume):
     _archive(evening.tv, resume=resume)
     await evening.play_recording()

@@ -21,7 +21,7 @@ Also observed:
 
 - The play key on live TV starts timeshift too.
 - `timeshift_playback` means, in Loewe's API description, "playback active of a file, which is currently recording". That is timeshift, and also a recording that is watched while it is still being made: the TV reports exactly the same for both.
-- A short press of rewind or fast forward, as the card sends it, makes the picture jump; the polls after it read `HdrSpeed` = `play`. Fast forward held for one second (`hold_secs: 1`) winds until another key is pressed, and the TV then reports `forw_fast_medium`, or `forw_fast_max` when it winds faster. A jump can therefore not be seen in the TV's answers, but winding can, if a poll falls into it. The polls during the test with the TV's own remote read `play` throughout.
+- A short press of rewind or fast forward, as the card sends it, makes the picture jump; the polls after it read `HdrSpeed` = `play`. How far it jumps is described in decision 11. Fast forward held for one second (`hold_secs: 1`) winds until another key is pressed, and the TV then reports `forw_fast_medium`, or `forw_fast_max` when it winds faster. A jump can therefore not be seen in the TV's answers, but winding can, if a poll falls into it. The polls during the test with the TV's own remote read `play` throughout.
 - The play key about 18 s after a recording was stopped played this recording again (`playback`), not timeshift, and from where it had been stopped.
 - A second pause key about 8 s after the first left the TV playing.
 - After the stop key the TV was back on live TV with the next poll.
@@ -34,7 +34,7 @@ Also observed:
 - A TV that does not send the two fields behaves as before.
 
 **Non-Goals:**
-- Estimating the position after rewind or fast forward. `HdrSpeed` only gives names for the speeds, and a poll every 10 s misses when they change.
+- Estimating the position after winding (rewind or fast forward held). `HdrSpeed` only gives names for the speeds, and a poll every 10 s misses when they change.
 - A position to the second. Minutes are enough for the note and the bar.
 
 ## Decisions
@@ -73,7 +73,7 @@ Rejected:
 - *The programme on air*: the user is not watching it yet.
 
 ### 3. `paused` from `HdrSpeed`, with what Home Assistant sent as a bridge
-A poll sets the pause from `HdrSpeed`: `pause` is paused, any other value is not. If the field is missing, the value stays as it is. The media player's play and pause go on setting it at once.
+A poll sets the pause from `HdrSpeed`: `pause` and slow motion (`forw_slow…`, `back_slow…`) are paused, any other value is not. If the field is missing, the value stays as it is. The media player's play and pause go on setting it at once.
 
 A poll that began before the key was sent must not set it back. The coordinator notes the time of the key and ignores `HdrSpeed` from an older poll, as it does for a power-off during a poll.
 
@@ -110,20 +110,23 @@ The coordinator keeps the *time of broadcast* of the picture on the screen inste
 | Timeshift begins | the time of the key or poll with which it began |
 | Paused | stands still |
 | Playing | runs along with the clock, by the delay behind it |
-| Rewind or fast forward, or timeshift found after a start of Home Assistant | unknown until the TV is back on live TV |
+| Jump (decision 11) | moves by the distance of the jump |
+| Slow motion | stands still, as it hardly moves |
+| Winding, or timeshift found after a start of Home Assistant | unknown until the TV is back on live TV |
 
 Everything else follows from it: delay = now − time of broadcast, the programme (decision 2), and the position = time of broadcast − start of the programme. Position and `media_position_updated_at` only change when playback is paused or played on or the programme changes, as for live TV today.
 
-A change of state is dated to the last playback key that Home Assistant sent since the poll before, else to the poll that saw it. So keys of the TV's own remote are off by one poll interval at most. Rewind and fast forward are recognised by the key that was sent, or by a value of `HdrSpeed` other than `play` and `pause`.
+A change of state is dated to the last playback key that Home Assistant sent since the poll before, else to the poll that saw it. So keys of the TV's own remote are off by one poll interval at most. Winding is recognised by a key that was held, or by a value of `HdrSpeed` other than `play`, `pause` and slow motion.
 
-For a recording started from Home Assistant, the same clock counts from the position at which the TV begins to play, with the length from the recorder's archive. The archive also gives a `ResumePos`, "the current playback position in milliseconds from the beginning". The TV begins there: a recording started from the media browser went on where it had been stopped, both times, and `ResumePos` had moved on from 9:50 to 14:53 after 53 seconds of playing and two jumps (seen 2026-12-31).
+For a recording started from Home Assistant, the same clock counts from the position at which the TV begins to play, with the length from the recorder's archive. The archive also gives a `ResumePos`, "the current playback position in milliseconds from the beginning". The TV only updates it when the recording is stopped, and sends 0 for one that was never played. With one recording the TV began there at every start from Home Assistant, with another it began at 0 every time, whatever `ResumePos` said (2026-12-31 and 2027-01-01). Nothing in the archive tells the two apart. So the position is only known if `ResumePos` is 0.
 
-`ResumePos` changes with every stop, so the list that the user opened before can be out of date. The archive is therefore read once right before the recording is started. This took about a second on a TV with 59 recordings. After 3 seconds without an answer the recording is started anyway, without duration and position. A recording that is still being made has no final length and therefore no position.
+`ResumePos` changes with every stop, so a list that was read before can be out of date. The archive is therefore read once right before the recording is started. This took about a second on a TV with 59 recordings. After 3 seconds without an answer the recording is started anyway, without duration and position. A recording that is still being made has no final length and therefore no position.
 
 Rejected:
-- *Reading the archive after the start*: whether `ResumePos` moves on while the recording plays is not known.
+- *Reading the archive after the start*: `ResumePos` stays as it was while the recording plays, is paused or jumps.
+- *Beginning at `ResumePos`*: it was wrong by several minutes for one of two recordings.
 - *Asking for the archive in every poll to read `ResumePos`*: a list of all recordings every 10 s, and nothing for timeshift.
-- *Showing the last known delay after fast forward*: skipping advertisements is the usual case, and the number would then simply be wrong.
+- *Asking the TV for the position*: no answer has one. The TV's interface lists player commands with a position (`PlayerSeekTo`), but Loewe's description says "not yet implemented" for them and for notifications, and they need an ID that only playback started with them has. The TV does not answer to UPnP.
 
 ### 9. The TV reports a change a moment late
 The TV reported a pause up to 3.3 s after the key, and the card asks about a second after it. For 5 seconds after a change made from Home Assistant, an answer that still describes the time before is therefore not final:
@@ -139,19 +142,36 @@ If playback is stopped from Home Assistant and live TV is paused again before th
 
 The archive names title and channel too. A recording started by an automation, without the media browser, gets them from there.
 
-A recording has a position only once the TV reports `playback`, because the archive does not say whether a recording is still being made. If `ResumePos` is missing or not before the end, the position is not known.
+A recording has a position only once the TV reports `playback`, because the archive does not say whether a recording is still being made. If `ResumePos` is missing, the position is not known.
 
 ### 10. Room for bar and note in two and three columns
 There the whole description is shown, so it cannot give way to the note. The note stands below the description, directly above the playback keys, and it and the bar keep their place while they are empty.
 
 Rejected: *the note next to the bar in one line*: in three columns it would leave about 60 px for the bar.
 
+### 11. Jumps are counted
+Without this, one press of fast forward would hide the bar until the return to live TV, in the most usual case, skipping advertisements. The maintainer found that in the manual checks.
+
+A short press of rewind or fast forward while the TV plays is a jump of a fixed distance. It was measured with a recording: started at 0, keys sent, stopped, `ResumePos` read.
+
+- The first jump is 120 s, in either direction.
+- After every third jump in the same direction the distance doubles: 3 × 120 s, 3 × 240 s, then 480 s.
+- After a change of direction it halves, and the count begins again.
+- After 8.4 s without a key it starts at 120 s again, after 6.5 s it does not. The limit is set to 7.5 s.
+
+15 sequences of 1 to 11 keys came within 13 s of this rule; they are the test cases. One sequence did not fit: 8 keys one second apart moved the picture only as far as 6, while 8 keys 1.5 s apart fitted. The TV probably lost two of them; the bar is then wrong until the return to live TV. After a jump the picture cannot be before the beginning of timeshift or after live TV, nor outside the recording.
+
+During a pause the same keys start slow motion. Held, they wind. Jumps with the TV's own remote are still not noticed.
+
+Rejected: *hiding the bar after several jumps*: the rule holds for them too.
+
 ## Risks / Trade-offs
 
 - [While the TV is recording, live TV is paused with the TV's own remote and played on before the next poll] → shown as the recording until the TV is back on live TV. Accepted by the maintainer: it needs a pause shorter than one poll interval during a recording.
 - [A recording that is still being made is started from the TV's list with the play key of Home Assistant instead of OK] → shown as timeshift until the TV is back on live TV.
 - [A jump with the TV's own remote, or winding that begins and ends between two polls, is not noticed, and delay and position are wrong by that much] → ends with the return to live TV; the README says that the delay is an estimate.
-- [After fast forward there is no bar, and the title can be outdated] → the note "Time-shifted" stays; the README explains it.
+- [The jumps were measured with recordings on one model, not during timeshift] → the manual checks compare them during timeshift; other models can differ, and the README calls the position an estimate.
+- [After winding there is no bar, and the title can be outdated] → the note "Time-shifted" stays; the README explains it.
 - [Programmes start later than the guide says] → the same as on live TV.
 - [Automations use the source "Recording" or the content type `episode` for timeshift] → named as breaking in the release notes, with the attribute to use instead.
 - [Other models may not send `HdrPlayerState`] → they behave as before.

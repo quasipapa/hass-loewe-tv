@@ -1257,13 +1257,20 @@ async def test_bar_of_a_recording(evening, fake_tv, dashboard):
     await expect(card.locator(".hint")).to_be_hidden()
 
 
-async def test_no_bar_after_fast_forward(evening, dashboard):
+async def test_no_bar_after_winding(evening, fake_tv, dashboard):
     tonight = await evening(30)
     await tonight.key("pause", "play")
     await tonight.later(20)
     card = await dashboard.open()
     await expect(_bar(card)).to_be_visible()
+    await tonight.key("pause")
+    await tonight.later(10)
+    await tonight.key("play")
     await tonight.key("fast_forward")
+    await tonight.later(1)
+    await expect(_hint(card)).to_have_text("Time-shifted · 8 min behind live")
+    await expect(_bar(card)).to_be_visible()
+    fake_tv.speed = "forw_fast_medium"
     await tonight.later(10)
     await expect(_bar(card)).to_be_hidden()
     await expect(_hint(card)).to_have_text("Time-shifted")
@@ -1314,9 +1321,12 @@ async def test_no_key_moves_during_timeshift(evening, fake_tv, dashboard, monkey
     for key, delay, note in (
         ("pause", 5, "Paused · 5 min behind live"),
         ("play", 5, "Time-shifted · 5 min behind live"),
-        ("fast_forward", 5, "Time-shifted"),
+        ("held", 5, "Time-shifted"),
     ):
-        await tonight.key(key)
+        if key == "held":
+            fake_tv.speed = "forw_fast_medium"
+        else:
+            await tonight.key(key)
         await tonight.later()
         await tonight.later(delay)
         await expect(_hint(card)).to_have_text(note)

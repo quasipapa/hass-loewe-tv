@@ -33,7 +33,7 @@ from .const import (
 from .network import async_send_wol
 from .artwork import ProgrammeArtwork
 from .logos import ChannelLogos
-from .playback import START_KEYS, PictureClock
+from .playback import HELD, JUMP_KEYS, START_KEYS, PictureClock
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant
@@ -730,7 +730,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if success and (alphabet, value) == (RC_ALPHABET, LOEWE_RC_CODES["power_off"]):
             self._show_switched_off()
         if success and alphabet == RC_ALPHABET_HDR:
-            self._note_recorder_key(value)
+            self._note_recorder_key(value, held=repeat > 0)
         return success
 
     async def _async_send_key(self, extra: str) -> bool:
@@ -811,10 +811,10 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.recording_channel = self.recording_artwork = self._recording_length = None
         self._recording_finished = False
 
-    def _note_recorder_key(self, code: int) -> None:
+    def _note_recorder_key(self, code: int, *, held: bool) -> None:
         now = time.time()
         key = next((name for name, value in LOEWE_HDR_CODES.items() if value == code), "")
-        self._recorder_keys.append((now, key))
+        self._recorder_keys.append((now, HELD if held and key in JUMP_KEYS else key))
         if key in START_KEYS:
             self._paused_or_played_at = now
         self._cancel_key_check()
@@ -849,7 +849,8 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if name == "pause":
             self._follow_recorder_keys(time.time())
-            if self.playback_paused or (self._clock and self._clock.paused):
+            slow = self._clock and self._clock.slow
+            if not slow and (self.playback_paused or (self._clock and self._clock.paused)):
                 self.playback_paused = True
                 self.async_update_listeners()
                 return
@@ -921,12 +922,15 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _follow_speed(self, speed: Optional[str], read_at: float, settled_at: float) -> None:
         """Take the pause from the TV, unless a key was sent after it was asked."""
-        if speed not in ("play", "pause"):
+        slow = speed is not None and "_slow" in speed  # such as "forw_slow_medium"
+        if not slow and speed not in ("play", "pause"):
             # Winding, or a TV that does not report a pause with its own remote either
             self._clock.lose()
         if speed and self._paused_or_played_at <= read_at:
-            self._clock.follow_tv(speed == "pause", read_at, settled_at)
-            self.playback_paused = speed == "pause"
+            paused = slow or speed == "pause"
+            self._clock.follow_tv(paused, read_at, settled_at)
+            self._clock.slow = slow
+            self.playback_paused = paused
 
     def _start_keys(self) -> list[tuple[float, str]]:
         return [key for key in self._recorder_keys if key[1] in START_KEYS]
@@ -982,7 +986,11 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_play_recording(
         self, locator: str, title: Optional[str], channel: Optional[str], artwork: Optional[str]
     ) -> bool:
-        """Play a recording of the TV's archive, which goes on where it was stopped last."""
+        """Play a recording of the TV's archive.
+
+        With some the TV goes on where they were stopped last, with others it begins again,
+        and it does not say which. So the position is only known for one without such a place.
+        """
         recording: dict[str, Any] = {}
         try:
             async with asyncio.timeout(ARCHIVE_TIMEOUT):
@@ -1005,9 +1013,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._recording_started_at = now
             self._zapped_at = float("-inf")
             length, position = recording.get("duration"), recording.get("resume")
-            if position is not None and length and position < length and not self.is_off:
+            if position == 0 and length and not self.is_off:
                 self._recording_length = length
-                self._clock = PictureClock(now, position)
+                self._clock = PictureClock(now, 0, length=length)
             _LOGGER.debug("Recording of %s s started at %s s", length, position)
 
         if not await self._async_zap(locator, begin):

@@ -25,6 +25,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 - [x] 3.2 Show the note. Verify with tests for "Paused and time-shifted are shown", also for a recording, at 340 px and in three columns, and that "The card fits on a phone" still holds with bar and note.
 - [x] 3.3 Name the stop key by what it does, and bring the state up to date after a playback key. Verify with tests for "The stop key says what it does", "The state follows playback keys quickly", that several keys lead to one update, and that no key moves when live TV is paused in any of the three layouts.
 - [x] 3.4 Read the state again 4 s after the last recorder key (design decision 9, found in the manual checks). Verify with tests for "The TV reports the pause late" and "Several keys in a row", and that nothing is read after the integration was unloaded.
+- [x] 3.5 Count jumps, keep the position during slow motion, and show a position for a recording only if it has no place to go on at (design decisions 8 and 11, found in the manual checks). Verify with the measured sequences of keys as test cases, and with tests for "Jump", "Winding", "Slow motion" and "Recording stopped before".
 
 ## 4. Documentation
 
@@ -39,9 +40,9 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
   - Press pause twice on the card: the note matches the picture.
   - Change the channel during timeshift, on the card and with the TV's remote.
   - Pause live TV for five minutes: the delay in the note matches the picture. Play on over the end of the programme: the title changes when the picture does.
-  - Fast forward during timeshift: delay and bar disappear. Go back to live: the programme on air and the bar appear.
+  - Press fast forward and rewind during timeshift, on the card: bar, delay and title move with the picture. Hold fast forward: delay and bar disappear. Go back to live: the programme on air and the bar appear.
   - Play, pause and stop a recording, started from Home Assistant and on the TV, and one that is still being made: title and bar match.
-  - Start a recording that has never been played, and one that was stopped half-way: the bar begins where the picture does. If the bar is missing for the first one, the TV sends no `ResumePos` for it.
+  - Start a recording that has never been played from Home Assistant: the bar begins at the left, and moves with fast forward. One that was stopped half-way: no bar.
 
 ## Workflow follow-up
 

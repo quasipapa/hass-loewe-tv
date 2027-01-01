@@ -792,11 +792,11 @@ class LoeweTVMediaPlayer(CoordinatorEntity[LoeweTVCoordinator], MediaPlayerEntit
         await self.coordinator.async_recorder_key("stop")
 
     async def async_media_next_track(self) -> None:
-        """Fast-forward (each press steps the speed up on the TV; play resumes normal speed)."""
+        """Jump forward (slow motion during a pause)."""
         await self.coordinator.async_recorder_key("fast_forward")
 
     async def async_media_previous_track(self) -> None:
-        """Rewind (each press steps the speed up on the TV; play resumes normal speed)."""
+        """Jump back (slow motion during a pause)."""
         await self.coordinator.async_recorder_key("rewind")
 
     # ---------- Commands ----------

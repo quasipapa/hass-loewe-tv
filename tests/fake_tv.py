@@ -189,6 +189,8 @@ class FakeTV:
             self.speed = "play"
         elif key == "stop":
             self.go_live()
+        elif self.speed == "pause" and key in ("rewind", "fast_forward"):
+            self.speed = "back_slow" if key == "rewind" else "forw_slow"  # else a jump, which is not reported
 
     def settle(self) -> None:
         """From now on, report live TV that was paused as timeshift."""

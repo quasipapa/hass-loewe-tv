@@ -21,8 +21,12 @@ The programme element SHALL show how far the programme or recording on the scree
 - **WHEN** a recording of 90 minutes, started from Home Assistant, is paused after 45 minutes
 - **THEN** half of the bar is filled and it stands still
 
+#### Scenario: Jump
+- **WHEN** fast forward is pressed while live TV is watched with a delay
+- **THEN** the bar stays and moves on with the picture
+
 #### Scenario: Position not known
-- **WHEN** fast forward was used during timeshift
+- **WHEN** fast forward was held during timeshift
 - **THEN** there is no bar, and title and note are still shown
 
 ### Requirement: Paused and time-shifted are shown
@@ -37,7 +41,7 @@ The programme element SHALL show the note "Paused" while live TV or a recording 
 - **THEN** the note changes to "Time-shifted · 12 min behind live"
 
 #### Scenario: Delay not known
-- **WHEN** fast forward was used during timeshift
+- **WHEN** fast forward was held during timeshift
 - **THEN** the note is "Time-shifted" without a delay
 
 #### Scenario: Back on live TV

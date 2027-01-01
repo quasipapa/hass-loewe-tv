@@ -45,11 +45,11 @@ While the delay is known, the media player SHALL show the programme that was on 
 - **THEN** the media player shows the programme from two hours ago, although it is no longer in the TV's guide
 
 #### Scenario: Delay not known
-- **WHEN** fast forward was used during timeshift, and the programme shown ends
+- **WHEN** fast forward was held during timeshift, and the programme shown ends
 - **THEN** the media player keeps this programme until the TV is back on live TV
 
 ### Requirement: The delay is worked out from the pauses
-During timeshift the media player SHALL have an attribute `timeshift_delay` with the delay in whole minutes. It SHALL grow while playback is paused and stay the same while it plays at normal speed. It SHALL be absent on live TV, after rewind or fast forward, and if Home Assistant was started during timeshift, until the TV is back on live TV.
+During timeshift the media player SHALL have an attribute `timeshift_delay` with the delay in whole minutes. It SHALL grow while playback is paused and stay the same while it plays at normal speed. It SHALL be absent on live TV, and after winding or a start of Home Assistant during timeshift until the TV is back on live TV.
 
 #### Scenario: Two pauses
 - **WHEN** live TV is paused for 5 minutes, played for 10 minutes and paused for 3 minutes
@@ -59,13 +59,24 @@ During timeshift the media player SHALL have an attribute `timeshift_delay` with
 - **WHEN** live TV is paused and played on with the TV's own remote
 - **THEN** the delay differs from the actual one by no more than about one poll interval for each key
 
-#### Scenario: Fast forward
-- **WHEN** fast forward is used during timeshift, in Home Assistant or, seen by a poll, with the TV's own remote
+#### Scenario: Winding
+- **WHEN** fast forward is held in Home Assistant, or a poll sees the TV wind
 - **THEN** `timeshift_delay` is absent until the TV is back on live TV
 
 #### Scenario: Delay on a real TV (manual)
 - **WHEN** live TV on a real TV is paused for 5 minutes and played on
 - **THEN** the picture is as far behind live TV as `timeshift_delay` says, within a minute
+
+### Requirement: Jumps are counted
+A press of rewind or fast forward from Home Assistant while the TV plays from its recorder SHALL move delay and position by the distance that the TV jumps: at most to live TV or the end of the recording, and back to where timeshift or the recording began.
+
+#### Scenario: Jump
+- **WHEN** live TV is watched 10 minutes behind, and fast forward is pressed once in Home Assistant
+- **THEN** `timeshift_delay` is 8, and position and programme are those of the picture after the jump
+
+#### Scenario: Several jumps
+- **WHEN** fast forward is pressed 4 times in a row, and then rewind once
+- **THEN** the jumps count as 2, 2, 2, 4 and -2 minutes, as on the TV
 
 ### Requirement: Channel not known during timeshift
 If Home Assistant does not know the channel that was paused, the media player SHALL show the source and title "TV" and no channel, and SHALL NOT show another channel or input instead.
@@ -90,7 +101,7 @@ While the TV is on a TV channel, live or in timeshift, the media player SHALL ha
 - **THEN** there is no attribute `timeshift`
 
 ### Requirement: Paused as the TV reports it
-During timeshift and recordings the media player SHALL be `paused` while the TV reports a pause, else `playing`, whoever paused it. If the TV does not report it, the state SHALL follow the last play or pause sent through the media player. About 4 seconds after the last recorder key that the TV has accepted from Home Assistant, its state SHALL be read again, without waiting for the next poll.
+During timeshift and recordings the media player SHALL be `paused` while the TV reports a pause or slow motion, else `playing`, whoever paused it. If the TV does not report it, the state SHALL follow the last play or pause sent through the media player. About 4 seconds after the last recorder key that the TV has accepted from Home Assistant, its state SHALL be read again, without waiting for the next poll.
 
 #### Scenario: Paused with the TV's remote
 - **WHEN** a recording or live TV is paused with the TV's own remote
@@ -99,6 +110,10 @@ During timeshift and recordings the media player SHALL be `paused` while the TV 
 #### Scenario: Pause pressed twice
 - **WHEN** the TV goes on playing because its pause key was pressed a second time
 - **THEN** the media player is `playing` after the next poll
+
+#### Scenario: Slow motion
+- **WHEN** rewind or fast forward is pressed during a pause, which starts slow motion
+- **THEN** the media player stays `paused` and the position stands still until the TV plays on
 
 #### Scenario: Paused from Home Assistant
 - **WHEN** the TV accepts a pause sent with the media player
@@ -124,7 +139,7 @@ While a recording plays or is paused, the media player SHALL show the recording'
 - **THEN** the media player shows "Recording"
 
 ### Requirement: Playback controls
-During timeshift and recordings the media player SHALL offer play, pause, stop, and fast forward and rewind as next and previous track. Pause SHALL leave a TV paused that is already paused. On live TV and inputs these controls SHALL NOT be offered.
+During timeshift and recordings the media player SHALL offer play, pause, stop, and fast forward and rewind as next and previous track. Pause SHALL leave a TV paused that is already paused, and SHALL be sent during slow motion. On live TV and inputs these controls SHALL NOT be offered.
 
 #### Scenario: Stop during timeshift
 - **WHEN** the media player's stop is used during timeshift
@@ -135,19 +150,23 @@ During timeshift and recordings the media player SHALL offer play, pause, stop, 
 - **THEN** the TV gets no key, because its pause key would resume playback
 
 ### Requirement: Position of what is on the screen
-Duration and position SHALL belong to the programme or recording on the screen. The position SHALL stand still while paused. Both SHALL be absent whenever the position or the length is not known, in particular during timeshift without a known delay, after rewind or fast forward in a recording, for a recording started on the TV, and for one that is still being made.
+Duration and position SHALL belong to the programme or recording on the screen. The position SHALL stand still while paused. Both SHALL be absent whenever the position or the length is not known, in particular during timeshift without a known delay, after winding in a recording, for a recording started on the TV, for one that the TV might go on with where it was stopped, and for one that is still being made. Jumps SHALL move the position as they do during timeshift.
 
 #### Scenario: Timeshift
 - **WHEN** live TV is paused 30 minutes into a programme of 90 minutes, and played on 10 minutes later
 - **THEN** the position is 30 minutes during the whole pause, and then goes on from there
 
 #### Scenario: Recording from Home Assistant
-- **WHEN** a finished recording of 90 minutes is started from Home Assistant and paused after 20 minutes
-- **THEN** the duration is 90 minutes, and the position is 20 minutes after where the TV began to play
+- **WHEN** a finished recording of 90 minutes that was never played is started from Home Assistant and paused after 20 minutes
+- **THEN** the duration is 90 minutes, and the position is 20 minutes
 
-#### Scenario: Recording goes on where it was stopped
+#### Scenario: Jump in a recording
+- **WHEN** fast forward is pressed once in Home Assistant 10 minutes into such a recording
+- **THEN** the position is 12 minutes
+
+#### Scenario: Recording stopped before
 - **WHEN** a recording is stopped after 20 minutes, and started again from Home Assistant
-- **THEN** the position begins at 20 minutes, as on the TV, also if the list of recordings was opened before the stop
+- **THEN** there is neither duration nor position, because the TV goes on at 20 minutes with some recordings and begins again with others
 
 #### Scenario: TV slow to list its recordings
 - **WHEN** a recording is started from Home Assistant, and the TV does not send its recordings within 3 seconds
