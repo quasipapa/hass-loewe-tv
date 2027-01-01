@@ -34,7 +34,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 ## 5. Checks
 
 - [x] 5.1 Run `python -m pytest -q` and `OPENSPEC_TELEMETRY=0 npx -y @fission-ai/openspec@2.4.2 validate --all --strict`; both pass.
-- [x] 5.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out before the change is archived:
+- [x] 5.2 Put the manual checks on a real Loewe TV into the pull request, for the maintainer to carry out. The change was archived with some of them open, as the maintainer decided (see "Not checked on a real TV" in the design):
   - Pause live TV on the card: channel, title and keys stay, the note "Paused" appears within a few seconds. Play on, then "Back to live". "Recording" never appears.
   - The same with the TV's own remote.
   - Press pause twice on the card: the note matches the picture.
@@ -46,7 +46,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 
 ## Workflow follow-up
 
-- Archive the change in the same pull request as the implementation, after the manual checks.
+- Archive the change in the same pull request as the implementation.
 - Close issue #51 through the pull request ("Closes #51").
 - Release notes: timeshift stays live TV with its delay, a progress bar on the card, `paused` comes from the TV; breaking: the source "Recording" and the content type `episode` no longer stand for timeshift, use the attribute `timeshift`.
 - Release together with the remote control card.

@@ -97,7 +97,7 @@ When the TV does not answer, or does not accept the switch, choosing an option S
 - **THEN** Home Assistant shows an error, and the select stays unknown
 
 ### Requirement: The select shows the channel being watched
-A select's state SHALL be the option of the channel the TV is showing, also when the channel was chosen elsewhere. Its state SHALL be unknown when that channel is not in its list, and while the TV shows an input, plays a recording or is off.
+A select's state SHALL be the option of the channel the TV is showing, also when the channel was chosen elsewhere, and also while that channel is paused or watched with a delay. Its state SHALL be unknown when that channel is not in its list, and while the TV shows an input, plays a recording or is off.
 
 #### Scenario: Channel changed with the remote
 - **WHEN** the user switches to "arte HD" in the satellite favourites with the TV's remote
@@ -110,6 +110,10 @@ A select's state SHALL be the option of the channel the TV is showing, also when
 #### Scenario: HDMI input
 - **WHEN** the TV shows an HDMI input
 - **THEN** every select is unknown
+
+#### Scenario: Live TV paused
+- **WHEN** "arte HD" is paused
+- **THEN** the selects that showed "arte HD" still show it
 
 ### Requirement: Logo of the current channel as picture
 While a select shows a channel that has a logo, the select's entity picture SHALL be that logo, served through Home Assistant. Otherwise the select SHALL have no entity picture and show its icon.

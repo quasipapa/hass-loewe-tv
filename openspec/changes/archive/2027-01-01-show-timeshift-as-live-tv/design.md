@@ -170,8 +170,18 @@ Rejected: *hiding the bar after several jumps*: the rule holds for them too.
 - [While the TV is recording, live TV is paused with the TV's own remote and played on before the next poll] → shown as the recording until the TV is back on live TV. Accepted by the maintainer: it needs a pause shorter than one poll interval during a recording.
 - [A recording that is still being made is started from the TV's list with the play key of Home Assistant instead of OK] → shown as timeshift until the TV is back on live TV.
 - [A jump with the TV's own remote, or winding that begins and ends between two polls, is not noticed, and delay and position are wrong by that much] → ends with the return to live TV; the README says that the delay is an estimate.
-- [The jumps were measured with recordings on one model, not during timeshift] → the manual checks compare them during timeshift; other models can differ, and the README calls the position an estimate.
+- [The jumps were measured with recordings on one model, not during timeshift] → accepted: not compared during timeshift before the archive; other models can differ, and the README calls the position an estimate.
 - [After winding there is no bar, and the title can be outdated] → the note "Time-shifted" stays; the README explains it.
 - [Programmes start later than the guide says] → the same as on live TV.
 - [Automations use the source "Recording" or the content type `episode` for timeshift] → named as breaking in the release notes, with the attribute to use instead.
 - [Other models may not send `HdrPlayerState`] → they behave as before.
+
+## Not checked on a real TV
+
+The maintainer accepted the change on 2027-01-01 without these checks; the tests cover them only against a simulated TV:
+
+- the note "Paused" about 5 s after a pause from the card (decision 9);
+- jumps and winding during timeshift (decision 11);
+- the change of title when the delayed picture passes the end of a programme;
+- a recording started from Home Assistant, never played before or stopped half-way;
+- a recording that is still being made.
