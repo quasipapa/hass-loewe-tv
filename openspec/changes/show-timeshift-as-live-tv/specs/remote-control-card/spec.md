@@ -60,7 +60,7 @@ After a playback key was used on the card, the card SHALL have the state of the 
 
 #### Scenario: Pause pressed on live TV
 - **WHEN** pause is pressed on a TV channel and nothing else is pressed
-- **THEN** the TV's state is read again about a second later, and the note "Paused" appears
+- **THEN** the TV's state is read again about a second later, and the note "Paused" appears as soon as the TV reports the pause, within about 5 seconds
 
 ## MODIFIED Requirements
 

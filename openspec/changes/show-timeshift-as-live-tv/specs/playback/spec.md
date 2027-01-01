@@ -90,7 +90,7 @@ While the TV is on a TV channel, live or in timeshift, the media player SHALL ha
 - **THEN** there is no attribute `timeshift`
 
 ### Requirement: Paused as the TV reports it
-During timeshift and recordings the media player SHALL be `paused` while the TV reports a pause, else `playing`, whoever paused it. If the TV does not report it, the state SHALL follow the last play or pause sent through the media player.
+During timeshift and recordings the media player SHALL be `paused` while the TV reports a pause, else `playing`, whoever paused it. If the TV does not report it, the state SHALL follow the last play or pause sent through the media player. About 4 seconds after the last recorder key that the TV has accepted from Home Assistant, its state SHALL be read again, without waiting for the next poll.
 
 #### Scenario: Paused with the TV's remote
 - **WHEN** a recording or live TV is paused with the TV's own remote
@@ -103,6 +103,14 @@ During timeshift and recordings the media player SHALL be `paused` while the TV 
 #### Scenario: Paused from Home Assistant
 - **WHEN** the TV accepts a pause sent with the media player
 - **THEN** the media player is `paused` at once, and a poll that began before does not change it back
+
+#### Scenario: The TV reports the pause late
+- **WHEN** live TV is paused with a key from Home Assistant, and the TV still reports live TV when it is asked a second later
+- **THEN** the media player is `paused` about 4 seconds after the key
+
+#### Scenario: Several keys in a row
+- **WHEN** several recorder keys are sent one after the other
+- **THEN** the state is read again once, after the last one
 
 ### Requirement: A recording keeps its title while paused
 While a recording plays or is paused, the media player SHALL show the recording's title, or "Recording" if it is not known, with the content type `episode`.

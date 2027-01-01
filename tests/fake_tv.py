@@ -75,6 +75,8 @@ class FakeTV:
         self.player_state: str | None = None
         self.speed = "play"
         self.reports_player = True  # False: a TV that does not send the two fields
+        # True: live TV that was paused is reported as such ("idle", but "pause") until settle()
+        self.reports_timeshift_late = False
         self.recordings_in_progress: set[str] = set()  # locators of recordings still being made
         self._live = ""  # the channel to go back to from the recorder
         self.lists = [{"name": lst["name"], "view": lst["view"]} for lst in CHANNEL_LISTS]
@@ -178,15 +180,20 @@ class FakeTV:
         if self.mode == "tv":
             if key not in ("pause", "play") or not self.locator.startswith("channel://") or self.locator == HDMI:
                 return
-            self._live, self.locator = self.locator, ""
-            self.mode, self.player_state = "drplus", "timeshift_playback"
             self.speed = key
+            if not self.reports_timeshift_late:
+                self.settle()
         elif key == "pause":
             self.speed = "play" if self.speed == "pause" else "pause"
         elif key == "play":
             self.speed = "play"
         elif key == "stop":
             self.go_live()
+
+    def settle(self) -> None:
+        """From now on, report live TV that was paused as timeshift."""
+        self._live, self.locator = self.locator, ""
+        self.mode, self.player_state = "drplus", "timeshift_playback"
 
     def _settings(self) -> str:
         output = self.sound_output

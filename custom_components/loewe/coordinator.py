@@ -36,10 +36,11 @@ from .logos import ChannelLogos
 from .playback import START_KEYS, PictureClock
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo, format_mac
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -118,6 +119,9 @@ SOUND_OUTPUT_READ_INTERVAL = 1
 # After a recorder key, a change of channel or the start of a recording, the TV can go on
 # reporting what was before for this many seconds (3.3 s at most were observed)
 TV_SETTLES = 5
+# The state is read again this many seconds after the last recorder key. Less than TV_SETTLES:
+# if the TV reports the change later still, the next poll can tell which key made it.
+KEY_CHECK_DELAY = 4
 # Timeshift that a poll finds has begun since the poll before. If that one is longer ago than
 # this many seconds, the TV did not answer in between and the beginning is not known.
 TIMESHIFT_START_KNOWN = 30
@@ -184,6 +188,7 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._timeshift_guide: Optional[list[dict[str, Any]]] = None
         # Recorder keys that the TV has accepted and no poll has dealt with yet, as (time, name)
         self._recorder_keys: list[tuple[float, str]] = []
+        self._key_check: Optional[CALLBACK_TYPE] = None
         self._paused_or_played_at = float("-inf")
         self._zapped_at = float("-inf")
         self._playback_read_at = float("-inf")
@@ -812,6 +817,23 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._recorder_keys.append((now, key))
         if key in START_KEYS:
             self._paused_or_played_at = now
+        self._cancel_key_check()
+        self._key_check = async_call_later(
+            self.hass, KEY_CHECK_DELAY, HassJob(self._async_check_key, cancel_on_shutdown=True)
+        )
+
+    async def _async_check_key(self, _now: datetime) -> None:
+        """Read the state again, now that the TV knows of the last recorder key.
+
+        Not with async_request_refresh: that would wait until 10 s after the last request.
+        """
+        self._key_check = None
+        await self.async_refresh()
+
+    def _cancel_key_check(self) -> None:
+        if self._key_check:
+            self._key_check()
+            self._key_check = None
 
     def _follow_recorder_keys(self, until: float) -> None:
         """Let the clock follow the keys sent up to a time, unless the recorder was left with one."""
@@ -1035,8 +1057,9 @@ class LoeweTVCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._wake_task = None
 
     async def async_shutdown(self) -> None:
-        """Cancel a pending power-on or read of the channel lists, then shut the coordinator down."""
+        """Cancel a pending power-on, key check or read of the channel lists, then shut the coordinator down."""
         self._cancel_wake()
+        self._cancel_key_check()
         if self._lists_task:
             self._lists_task.cancel()
         await super().async_shutdown()

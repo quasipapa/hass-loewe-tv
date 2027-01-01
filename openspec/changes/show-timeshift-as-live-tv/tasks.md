@@ -24,6 +24,7 @@ Each task: failing test first, then the code, then `python -m pytest -q` green. 
 - [x] 3.1 Add the progress bar (design decision 6). Verify with tests for all scenarios of "Progress bar", in light and dark mode, and with the text for screen readers.
 - [x] 3.2 Show the note. Verify with tests for "Paused and time-shifted are shown", also for a recording, at 340 px and in three columns, and that "The card fits on a phone" still holds with bar and note.
 - [x] 3.3 Name the stop key by what it does, and bring the state up to date after a playback key. Verify with tests for "The stop key says what it does", "The state follows playback keys quickly", that several keys lead to one update, and that no key moves when live TV is paused in any of the three layouts.
+- [x] 3.4 Read the state again 4 s after the last recorder key (design decision 9, found in the manual checks). Verify with tests for "The TV reports the pause late" and "Several keys in a row", and that nothing is read after the integration was unloaded.
 
 ## 4. Documentation
 

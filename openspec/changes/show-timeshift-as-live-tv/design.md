@@ -131,6 +131,10 @@ The TV reported a pause up to 3.3 s after the key, and the card asks about a sec
 - A key counts as sent "since the poll before" also if it was sent up to 5 s before that poll.
 - If the first poll after a pause or play key contradicts the key and the next one confirms it, the change is dated to the key.
 
+In the manual checks the read after one second came too early for most pauses of live TV: 1.2 to 2.7 s after the key the TV reported `HdrSpeed` `pause`, but still `tv` and `idle`. Home Assistant allows a requested update only every 10 s, so the note appeared 12 to 15 s after the key. The coordinator therefore reads the state once more, 4 s after the last recorder key, with an update that does not wait for those 10 s. It does this for every recorder key from Home Assistant, so the media player's own controls and automations gain from it too. 4 s is more than the 3.3 s observed, and less than the 5 s above, so that the key is still remembered if the TV is later still.
+
+Rejected: *taking `HdrSpeed` `pause` with `idle` for a pause*: right after a change of channel during a pause, the TV reported the same for the new channel, which was not paused.
+
 If playback is stopped from Home Assistant and live TV is paused again before the next poll, this is a new timeshift with a delay of its own. Timeshift that is found more than 30 s after the last answer has no known beginning, and therefore no delay.
 
 The archive names title and channel too. A recording started by an automation, without the media browser, gets them from there.

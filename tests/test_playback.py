@@ -17,6 +17,7 @@ from homeassistant.core import callback
 
 from custom_components.loewe import coordinator as coordinator_module
 
+from .browser import until
 from .fake_tv import HDMI, FakeTV
 from .test_channel_lists import SAT_ARTE, SAT_ERSTE, _background, _poll, _set_up
 from .test_channel_selects import FAV_SAT_ID, _select, _state
@@ -276,6 +277,38 @@ async def test_channel_changed_and_paused_before_any_poll(evening, monkeypatch):
     shown = evening.attributes
     assert (shown["media_channel"], shown["media_title"]) == ("Das Erste HD", "Das Erste HD")
     assert (evening.state, shown["timeshift"]) == ("paused", True)
+
+
+# ---------- The TV reports a change late ----------
+
+async def test_state_is_read_again_after_a_recorder_key(evening, monkeypatch):
+    """The TV goes on reporting live TV for a moment; the next poll is not waited for."""
+    monkeypatch.setattr(coordinator_module, "KEY_CHECK_DELAY", 0.5)
+    evening.tv.reports_timeshift_late = True
+    await evening.key("pause")
+    await evening.later(seconds=1)  # the card asks soon after the key
+    evening.assert_live()
+    evening.tv.settle()
+    await until(lambda: evening.state == "paused")
+    evening.assert_timeshift("paused")
+
+
+async def test_several_recorder_keys_are_checked_once(evening, monkeypatch):
+    monkeypatch.setattr(coordinator_module, "KEY_CHECK_DELAY", 0.2)
+    polls = evening.tv.count("GetCurrentPlayback")
+    await evening.key("pause", "pause", "fast_forward")
+    await until(lambda: evening.tv.count("GetCurrentPlayback") > polls)
+    await asyncio.sleep(0.4)
+    assert evening.tv.count("GetCurrentPlayback") == polls + 1
+
+
+async def test_no_check_after_the_integration_was_unloaded(evening, loewe_entry, monkeypatch):
+    monkeypatch.setattr(coordinator_module, "KEY_CHECK_DELAY", 0.1)
+    await evening.key("pause")
+    await evening.hass.config_entries.async_unload(loewe_entry.entry_id)
+    polls = evening.tv.count("GetCurrentStatus")
+    await asyncio.sleep(0.3)
+    assert evening.tv.count("GetCurrentStatus") == polls
 
 
 # ---------- Telling timeshift from a recording ----------

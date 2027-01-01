@@ -67,7 +67,7 @@ How this project is developed (specs with [OpenSpec](https://github.com/Fission-
 When you pause live TV, the TV records it and plays from its recorder from then on (timeshift). You can pause with the [card](#remote-control-card), with `remote.send_command` and the key `pause`, or with the TV's own remote. Until the TV is back on live TV, the media player
 
 - keeps the channel, the source `TV` and the content type `channel`
-- is `paused` or `playing`, and offers play, pause, stop, fast-forward and rewind. Stop returns to live TV
+- is `paused` or `playing`, about 5 seconds after a key from Home Assistant at the latest, and offers play, pause, stop, fast-forward and rewind. Stop returns to live TV
 - shows the programme that belongs to the picture: the title changes when the delayed picture reaches the next programme, not when that starts on air
 - has the attribute `timeshift: true` (`false` on live TV; absent for inputs and recordings), for example for automations
 - has the attribute `timeshift_delay`: how many minutes the picture is behind live TV
